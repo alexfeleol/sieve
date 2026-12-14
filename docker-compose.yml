@@ -1,0 +1,18 @@
+services:
+  sieve:
+    build: .
+    container_name: sieve-security
+    restart: unless-stopped
+    ports:
+      # Bound to localhost by default for safety. Change to "3000:3000" only behind a reverse proxy or trusted LAN.
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      TRUST_PROXY: "false"
+      SIEVE_DB_PATH: "/app/data/sieve_db.json"
+      # DEFAULT_ORG_DOMAIN: "yourcompany.com"
+      # ALLOW_PRIVATE_NETWORK_TESTS: "false"
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,20 @@
+node_modules/
+build/
+dist/
+dist-server/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local databases, breaches and backups (Confidential & PII protection)
+data/
+*.backup
+*.enc
+*.dump
+*.csv
+*.tsv
+*.sqlite
+*.sqlite3
+
