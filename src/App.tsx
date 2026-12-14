@@ -45,6 +45,9 @@ import {
 import { normalizeDate } from './lib/dateUtils';
 import { isStaticMode, STATIC_LOCAL_USER } from './lib/runtimeMode';
 import { buildDemoCredentials, DEMO_ORG_DOMAINS } from './lib/demoDataset';
+import { calculateDashboardStatsAsync } from './lib/statsWorkerClient';
+
+const SERVER_PAGE_SIZE = 2000;
 
 export default function App() {
   // Theme State
@@ -96,12 +99,42 @@ export default function App() {
     return calculateStatsOffline(credentials, rules, organizationDomains);
   });
 
+  // Server-side pagination state for large self-hosted datasets (> SERVER_PAGE_SIZE)
+  const [serverPagination, setServerPagination] = useState<{
+    total: number;
+    page: number;
+    limit: number;
+    loading: boolean;
+  }>({ total: 0, page: 1, limit: SERVER_PAGE_SIZE, loading: false });
+
   // Status triggers
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [testProgress, setTestProgress] = useState<{current: number; total: number} | null>(null);
   const [actionNotice, setActionNotice] = useState<{ type: 'error' | 'warning'; message: string } | null>(null);
   const syncControllerRef = useRef<AbortController | null>(null);
+  const serverPageControllerRef = useRef<AbortController | null>(null);
+  const statsCalcSeqRef = useRef<number>(0);
+
+  // Offloads stats computation to a Web Worker in Static Browser Mode to avoid blocking the UI thread
+  const computeAndSaveStats = (
+    creds: Credential[],
+    activeRules: ComplianceRule[],
+    activeDomains: string[]
+  ) => {
+    const seq = ++statsCalcSeqRef.current;
+    if (staticMode) {
+      void calculateDashboardStatsAsync(creds, activeRules, activeDomains).then((computed) => {
+        if (seq !== statsCalcSeqRef.current) return;
+        setStats(computed);
+        saveOfflineStats(computed);
+      });
+      return;
+    }
+    const computed = calculateStatsOffline(creds, activeRules, activeDomains);
+    setStats(computed);
+    saveOfflineStats(computed);
+  };
 
   // ----------------------------------------------------------------------------
   // PERSISTENCE & INITIALIZATION HANDLER
@@ -259,19 +292,70 @@ export default function App() {
   };
 
   const handleLoadDemoData = () => {
-    const demoRules = rules.length > 0 ? rules : INITIAL_OFFLINE_RULES;
+    const hasEnabledRule = rules.some((r) => r.enabled);
+    const demoRules = hasEnabledRule
+      ? rules
+      : (rules.length > 0 ? rules : INITIAL_OFFLINE_RULES).map((r) => ({ ...r, enabled: true }));
     const demoCreds = buildDemoCredentials(demoRules);
     const mergedDomains = Array.from(new Set([...organizationDomains, ...DEMO_ORG_DOMAINS]));
 
+    if (!hasEnabledRule) {
+      setRules(demoRules);
+      saveOfflineRules(demoRules);
+    }
     setCredentials(demoCreds);
     saveOfflineCredentials(demoCreds);
     setOrganizationDomains(mergedDomains);
     saveOfflineOrgDomains(mergedDomains);
 
-    const newStats = calculateStatsOffline(demoCreds, demoRules, mergedDomains);
-    setStats(newStats);
-    saveOfflineStats(newStats);
+    computeAndSaveStats(demoCreds, demoRules, mergedDomains);
     setActionNotice(null);
+  };
+
+  const handleServerQueryChange = async (params: {
+    page: number;
+    limit: number;
+    search: string;
+    source: string;
+    status: string;
+    compliance: string;
+  }) => {
+    if (staticMode) return;
+    serverPageControllerRef.current?.abort();
+    const controller = new AbortController();
+    serverPageControllerRef.current = controller;
+    setServerPagination((prev) => ({ ...prev, loading: true }));
+
+    try {
+      const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
+      const qs = new URLSearchParams();
+      qs.set('page', String(Math.max(1, params.page)));
+      qs.set('limit', String(Math.min(SERVER_PAGE_SIZE, Math.max(1, params.limit))));
+      if (params.search.trim()) qs.set('search', params.search.trim());
+      if (params.source) qs.set('source', params.source);
+      if (params.status) qs.set('status', params.status);
+      if (params.compliance) qs.set('compliance', params.compliance);
+
+      const res = await fetch(`/api/credentials?${qs.toString()}`, {
+        headers: effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {},
+        signal: controller.signal,
+      });
+      if (!res.ok || controller.signal.aborted) return;
+      const d = await res.json().catch(() => null);
+      if (d && Array.isArray(d.credentials)) {
+        setCredentials(d.credentials);
+        const nextTotal = typeof d.total === 'number' ? d.total : d.credentials.length;
+        const nextPage = typeof d.page === 'number' ? d.page : params.page;
+        const nextLimit = typeof d.limit === 'number' ? d.limit : params.limit;
+        setServerPagination({ total: nextTotal, page: nextPage, limit: nextLimit, loading: false });
+      }
+    } catch {
+      // Ignore aborted or transient fetch errors
+    } finally {
+      if (!controller.signal.aborted) {
+        setServerPagination((prev) => ({ ...prev, loading: false }));
+      }
+    }
   };
 
   // ----------------------------------------------------------------------------
@@ -287,9 +371,7 @@ export default function App() {
       setRules(localRules);
       setIrrelevantRules(localIrr);
       setOrganizationDomains(localDomains);
-      const computed = calculateStatsOffline(localCreds, localRules, localDomains);
-      setStats(computed);
-      saveOfflineStats(computed);
+      computeAndSaveStats(localCreds, localRules, localDomains);
       return;
     }
 
@@ -316,7 +398,7 @@ export default function App() {
         fetch(url, { headers, signal: controller.signal }).catch(() => null);
 
       const [credsRes, rulesRes, apiRes, webRes, statsRes, resetRes, irrelevantRes] = await Promise.all([
-        fetchWithTimeout('/api/credentials'),
+        fetchWithTimeout(`/api/credentials?page=1&limit=${SERVER_PAGE_SIZE}`),
         fetchWithTimeout('/api/rules'),
         fetchWithTimeout('/api/tester/config'),
         fetchWithTimeout('/api/webhook/config'),
@@ -342,6 +424,15 @@ export default function App() {
           currentCreds = d.credentials;
           setCredentials(currentCreds);
           saveOfflineCredentials(currentCreds);
+          const serverTotal = typeof d.total === 'number' ? d.total : currentCreds.length;
+          const serverPage = typeof d.page === 'number' ? d.page : 1;
+          const serverLimit = typeof d.limit === 'number' ? d.limit : SERVER_PAGE_SIZE;
+          setServerPagination({
+            total: serverTotal,
+            page: serverPage,
+            limit: serverLimit,
+            loading: false,
+          });
         }
         if (d && Array.isArray(d.organizationDomains)) {
           currentDomains = d.organizationDomains.filter(Boolean);
@@ -1144,11 +1235,19 @@ export default function App() {
     }
   };
 
-  // Filter out lists to get unique leak sources
-  const leakSources: string[] = useMemo(
-    () => Array.from(new Set(credentials.map(c => c.source))),
-    [credentials]
-  );
+  // Filter out lists to get unique leak sources (includes server-wide stats sources when paginated)
+  const leakSources: string[] = useMemo(() => {
+    const set = new Set<string>();
+    credentials.forEach((c) => {
+      if (c.source) set.add(c.source);
+    });
+    if (stats?.sources && Array.isArray(stats.sources)) {
+      stats.sources.forEach((entry) => {
+        if (entry?.name) set.add(entry.name);
+      });
+    }
+    return Array.from(set);
+  }, [credentials, stats]);
 
   // Check if webhook is genuinely configured with a non-empty URL
   const isWebhookConfigured = Boolean(webhookConfig?.url && webhookConfig.url.trim().length > 0);
@@ -1531,6 +1630,11 @@ export default function App() {
                   irrelevantRules={irrelevantRules}
                   onUpdateCredential={handleUpdateCredential}
                   onUpdateContextBatch={handleUpdateContextBatch}
+                  serverTotal={!staticMode ? serverPagination.total : undefined}
+                  serverPage={!staticMode ? serverPagination.page : undefined}
+                  serverPageSize={!staticMode ? serverPagination.limit : undefined}
+                  isLoadingServerPage={!staticMode ? serverPagination.loading : false}
+                  onServerQueryChange={!staticMode ? handleServerQueryChange : undefined}
                 />
               )}
 
@@ -1567,9 +1671,7 @@ export default function App() {
                     setOrganizationDomains(newDomains);
                     saveOfflineOrgDomains(newDomains);
                     if (staticMode) {
-                      const recomputed = calculateStatsOffline(credentials, rules, newDomains);
-                      setStats(recomputed);
-                      saveOfflineStats(recomputed);
+                      computeAndSaveStats(credentials, rules, newDomains);
                     } else {
                       loadApplicationState();
                     }

@@ -329,21 +329,9 @@ export default function SettingsPage({
         }
 
         if (staticMode) {
-          restoreLocalBackupSnapshot(backupRecord);
+          await restoreLocalBackupSnapshot(backupRecord);
         } else {
-          const res = await fetch('/api/database/restore', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${sessionId}`
-            },
-            body: JSON.stringify(parsedData)
-          });
-
-          if (!res.ok) {
-            const errData = await res.json();
-            throw new Error(errData.error || 'Erro ao gravar os dados restaurados.');
-          }
+          await uploadBackupToServer(backupRecord);
         }
 
         setBackupSuccess('Restauração de backup legada sem criptografia realizada com sucesso. Recomendamos gerar um novo backup criptografado!');
@@ -366,6 +354,83 @@ export default function SettingsPage({
     };
 
     reader.readAsText(file);
+  };
+
+  const RESTORE_CHUNK_SIZE = 5000;
+
+  const uploadBackupToServer = async (
+    backupRecord: Record<string, unknown>,
+    onProgress?: (percent: number, label: string) => void
+  ): Promise<void> => {
+    const creds = Array.isArray(backupRecord.credentials) ? backupRecord.credentials : [];
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionId}`,
+    };
+
+    if (creds.length <= RESTORE_CHUNK_SIZE) {
+      const res = await fetch('/api/database/restore', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(backupRecord),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Erro ao gravar os dados restaurados.');
+      }
+      return;
+    }
+
+    const { credentials: _ignoredCreds, ...metadata } = backupRecord;
+    void _ignoredCreds;
+    const totalChunks = Math.ceil(creds.length / RESTORE_CHUNK_SIZE);
+
+    onProgress?.(72, `Iniciando restauração em lotes (${totalChunks} lotes para ${creds.length} credenciais)...`);
+    const initRes = await fetch('/api/database/restore/init', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ metadata, totalChunks }),
+    });
+    if (!initRes.ok) {
+      const errData = await initRes.json().catch(() => ({}));
+      throw new Error(errData.error || 'Erro ao iniciar sessão de restauração em lotes.');
+    }
+    const initData = (await initRes.json()) as { restoreId?: string };
+    if (!initData.restoreId) {
+      throw new Error('Servidor não retornou identificador de restauração em lotes.');
+    }
+
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * RESTORE_CHUNK_SIZE;
+      const slice = creds.slice(start, start + RESTORE_CHUNK_SIZE);
+      const pct = Math.min(95, 75 + Math.round(((i + 1) / totalChunks) * 20));
+      onProgress?.(pct, `Enviando lote ${i + 1}/${totalChunks} (${Math.min(start + slice.length, creds.length)}/${creds.length} credenciais)...`);
+
+      const chunkRes = await fetch('/api/database/restore/chunk', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          restoreId: initData.restoreId,
+          chunkIndex: i,
+          credentials: slice,
+        }),
+      });
+      if (!chunkRes.ok) {
+        const errData = await chunkRes.json().catch(() => ({}));
+        throw new Error(errData.error || `Erro ao enviar lote ${i + 1}/${totalChunks}.`);
+      }
+    }
+
+    onProgress?.(97, 'Consolidando e persistindo base restaurada no servidor...');
+    const commitRes = await fetch('/api/database/restore/commit', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ restoreId: initData.restoreId }),
+    });
+    if (!commitRes.ok) {
+      const errData = await commitRes.json().catch(() => ({}));
+      throw new Error(errData.error || 'Erro ao concluir restauração em lotes.');
+    }
   };
 
   const executeImportDecryption = async () => {
@@ -414,7 +479,7 @@ export default function SettingsPage({
       }
 
       const credCount = backupRecord.credentials.length;
-      setImportProgress(80);
+      setImportProgress(75);
       setImportStatusText(
         staticMode
           ? `Gravando ${credCount} credenciais no armazenamento local do navegador...`
@@ -422,21 +487,12 @@ export default function SettingsPage({
       );
 
       if (staticMode) {
-        restoreLocalBackupSnapshot(backupRecord);
+        await restoreLocalBackupSnapshot(backupRecord);
       } else {
-        const res = await fetch('/api/database/restore', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionId}`
-          },
-          body: JSON.stringify(parsedData)
+        await uploadBackupToServer(backupRecord, (percent, label) => {
+          setImportProgress(percent);
+          setImportStatusText(label);
         });
-
-        if (!res.ok) {
-          const errData = await res.json();
-          throw new Error(errData.error || 'Erro ao persistir o banco restaurado.');
-        }
       }
 
       setImportProgress(100);

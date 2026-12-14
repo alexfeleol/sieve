@@ -61,7 +61,7 @@ describe('Static Browser-Only Mode (VITE_STATIC_MODE=true)', () => {
 
   it('round-trips local backup snapshots without a backend server', async () => {
     const demoCreds = buildDemoCredentials(INITIAL_OFFLINE_RULES);
-    restoreLocalBackupSnapshot({
+    await restoreLocalBackupSnapshot({
       credentials: demoCreds,
       rules: INITIAL_OFFLINE_RULES,
       irrelevantRules: [],
@@ -85,6 +85,12 @@ describe('Static Browser-Only Mode (VITE_STATIC_MODE=true)', () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error('Unexpected backend fetch in static mode')));
     global.fetch = fetchSpy as unknown as typeof fetch;
 
+    // Seed all rules as disabled (e.g. state after clearing local session)
+    localStorage.setItem(
+      'sieve_rules',
+      JSON.stringify(INITIAL_OFFLINE_RULES.map((r) => ({ ...r, enabled: false })))
+    );
+
     render(<App />);
 
     // Skips login and renders Local Browser Mode indicators immediately
@@ -96,12 +102,14 @@ describe('Static Browser-Only Mode (VITE_STATIC_MODE=true)', () => {
     // Profile tab is hidden in static mode
     expect(screen.queryByRole('button', { name: /^Perfil$/i })).toBeNull();
 
-    // Load 1-click @acme.corp demo dataset locally
+    // Load 1-click @acme.corp demo dataset locally and verify rules are re-enabled for evaluation
     const demoBtn = screen.getByRole('button', { name: /Carregar Demo \(@acme\.corp\)/i });
     fireEvent.click(demoBtn);
 
     await waitFor(() => {
-      expect(loadOfflineCredentials().length).toBeGreaterThanOrEqual(15);
+      const creds = loadOfflineCredentials();
+      expect(creds.length).toBeGreaterThanOrEqual(15);
+      expect(creds.some((c) => c.complianceStatus === 'non_compliant')).toBe(true);
       expect(loadOfflineOrgDomains()).toContain('acme.corp');
     });
 

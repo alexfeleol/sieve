@@ -212,6 +212,52 @@ export function saveOfflineCredentials(credentials: Credential[]): void {
 }
 
 /**
+ * Persists credentials to localStorage and awaits IndexedDB write immediately
+ * without debounce. Use when the caller reads back from IndexedDB right after
+ * (e.g. local backup restore in Static Browser Mode).
+ */
+export async function saveOfflineCredentialsAsync(credentials: Credential[]): Promise<void> {
+  if (idbSaveTimer) {
+    clearTimeout(idbSaveTimer);
+    idbSaveTimer = null;
+  }
+
+  if (credentials.length === 0) {
+    try {
+      localStorage.removeItem(KEYS.CREDENTIALS);
+    } catch {
+      // ignore
+    }
+    try {
+      await clearCredentialsInIdb();
+    } catch (err) {
+      console.warn('[OfflineStorage] Error clearing IndexedDB:', err);
+    }
+    return;
+  }
+
+  const hasIdb = isIndexedDBAvailable();
+
+  if (!hasIdb || credentials.length <= LOCAL_STORAGE_CREDENTIAL_THRESHOLD) {
+    safeSet(KEYS.CREDENTIALS, credentials);
+  } else {
+    try {
+      localStorage.removeItem(KEYS.CREDENTIALS);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (hasIdb) {
+    try {
+      await saveCredentialsToIdb(credentials);
+    } catch (err) {
+      console.warn('[OfflineStorage] Error saving to IndexedDB:', err);
+    }
+  }
+}
+
+/**
  * Completely wipes all Sieve data from localStorage, sessionStorage, and IndexedDB
  * (preserving only UI theme preference unless `includeTheme` is true).
  */
@@ -397,7 +443,7 @@ export async function buildLocalBackupSnapshot(): Promise<LocalBackupSnapshot> {
  * Restores a validated backup payload directly into browser IndexedDB and localStorage
  * when running in Static Browser Mode.
  */
-export function restoreLocalBackupSnapshot(payload: Record<string, unknown>): LocalBackupSnapshot {
+export async function restoreLocalBackupSnapshot(payload: Record<string, unknown>): Promise<LocalBackupSnapshot> {
   const rawCredentials = Array.isArray(payload.credentials) ? (payload.credentials as Credential[]) : [];
   const rawRules = Array.isArray(payload.rules) && payload.rules.length > 0
     ? (payload.rules as ComplianceRule[])
@@ -422,7 +468,7 @@ export function restoreLocalBackupSnapshot(payload: Record<string, unknown>): Lo
   saveOfflineIrrelevantRules(rawIrrelevant);
   saveOfflineOrgDomains(rawDomains);
   saveOfflineCsvHeaderMapping(rawMapping);
-  saveOfflineCredentials(evaluatedCredentials);
+  await saveOfflineCredentialsAsync(evaluatedCredentials);
   const stats = calculateStatsOffline(evaluatedCredentials, rawRules, rawDomains);
   saveOfflineStats(stats);
 

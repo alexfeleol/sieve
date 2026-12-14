@@ -157,7 +157,11 @@ const defaultJsonParser = express.json({ limit: '1mb' });
 const defaultUrlEncodedParser = express.urlencoded({ limit: '1mb', extended: true });
 
 app.use((req, res, next) => {
-  if (req.path === '/api/credentials/upload' || req.path === '/api/database/restore') {
+  if (
+    req.path === '/api/credentials/upload' ||
+    req.path === '/api/database/restore' ||
+    req.path.startsWith('/api/database/restore/')
+  ) {
     return largeJsonParser(req, res, next);
   }
   return defaultJsonParser(req, res, next);

@@ -33,6 +33,18 @@ interface CredentialsTableProps {
   irrelevantRules?: IrrelevantRule[];
   onUpdateCredential?: (updated: Credential) => void;
   onUpdateContextBatch?: (ids: string[], context: 'internal' | 'external' | '') => Promise<void> | void;
+  serverTotal?: number;
+  serverPage?: number;
+  serverPageSize?: number;
+  isLoadingServerPage?: boolean;
+  onServerQueryChange?: (params: {
+    page: number;
+    limit: number;
+    search: string;
+    source: string;
+    status: string;
+    compliance: string;
+  }) => void;
 }
 
 export default function CredentialsTable({
@@ -48,7 +60,12 @@ export default function CredentialsTable({
   resetApiConfig,
   irrelevantRules = [],
   onUpdateCredential,
-  onUpdateContextBatch
+  onUpdateContextBatch,
+  serverTotal,
+  serverPage = 1,
+  serverPageSize = 2000,
+  isLoadingServerPage = false,
+  onServerQueryChange,
 }: CredentialsTableProps) {
   // Search state
   const [search, setSearch] = useState('');
@@ -250,6 +267,34 @@ export default function CredentialsTable({
       controller.abort();
     };
   }, [search, credentials]);
+
+  // Forward search/filter changes to the backend when server-side pagination is active
+  const serverFilterMountedRef = useRef(false);
+  const serverQueryCallbackRef = useRef(onServerQueryChange);
+  serverQueryCallbackRef.current = onServerQueryChange;
+  const isServerPaginated = Boolean(
+    onServerQueryChange && serverTotal !== undefined && (serverTotal > serverPageSize || serverPage > 1)
+  );
+
+  React.useEffect(() => {
+    if (!isServerPaginated) return;
+    if (!serverFilterMountedRef.current) {
+      serverFilterMountedRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCurrentPage(1);
+      serverQueryCallbackRef.current?.({
+        page: 1,
+        limit: serverPageSize,
+        search,
+        source: selectedSource,
+        status: selectedStatus,
+        compliance: selectedCompliance,
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [isServerPaginated, serverPageSize, search, selectedSource, selectedStatus, selectedCompliance]);
 
   // Table selection state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -2525,82 +2570,143 @@ export default function CredentialsTable({
         </div>
 
         {/* PAGINATION FOOTER CONTROL BAR */}
-        {sortedCredentials.length > 0 && (
-          <div className="border-t border-zinc-800/60 bg-[#101014] px-4 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-[11px] text-zinc-400">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-zinc-500">Exibindo</span>
-              <span className="text-white font-bold select-all">
-                {Math.min((safePage - 1) * itemsPerPage + 1, totalItems)}-{Math.min(safePage * itemsPerPage, totalItems)}
-              </span>
-              <span className="text-zinc-500">de</span>
-              <span className="text-cyan-400 font-bold select-all">{totalItems}</span>
-              <span className="text-zinc-500">credenciais encontradas</span>
-            </div>
+        {(sortedCredentials.length > 0 || (serverTotal !== undefined && serverTotal > 0)) && (
+          <div className="border-t border-zinc-800/60 bg-[#101014] px-4 py-3.5 flex flex-col gap-3 font-mono text-[11px] text-zinc-400">
+            {onServerQueryChange && serverTotal !== undefined && (serverTotal > serverPageSize || serverPage > 1) && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-zinc-800/50 text-[10px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded bg-cyan-950/40 border border-cyan-800/60 text-cyan-300 font-bold uppercase tracking-wider">
+                    Paginação Server-Side
+                  </span>
+                  <span className="text-zinc-400">
+                    Lote <b className="text-white">{serverPage}</b> de{' '}
+                    <b className="text-white">{Math.max(1, Math.ceil(serverTotal / serverPageSize))}</b> ·{' '}
+                    <b className="text-cyan-400">{serverTotal.toLocaleString('pt-BR')}</b> credenciais no servidor
+                  </span>
+                  {isLoadingServerPage && (
+                    <span className="inline-flex items-center gap-1 text-cyan-400">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Carregando lote...
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={serverPage <= 1 || isLoadingServerPage}
+                    onClick={() => {
+                      setCurrentPage(1);
+                      onServerQueryChange({
+                        page: Math.max(1, serverPage - 1),
+                        limit: serverPageSize,
+                        search,
+                        source: selectedSource,
+                        status: selectedStatus,
+                        compliance: selectedCompliance,
+                      });
+                    }}
+                    className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-300 hover:text-white rounded disabled:opacity-25 hover:border-cyan-700 transition cursor-pointer font-bold"
+                  >
+                    ← Lote Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={serverPage >= Math.max(1, Math.ceil(serverTotal / serverPageSize)) || isLoadingServerPage}
+                    onClick={() => {
+                      setCurrentPage(1);
+                      onServerQueryChange({
+                        page: serverPage + 1,
+                        limit: serverPageSize,
+                        search,
+                        source: selectedSource,
+                        status: selectedStatus,
+                        compliance: selectedCompliance,
+                      });
+                    }}
+                    className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-300 hover:text-white rounded disabled:opacity-25 hover:border-cyan-700 transition cursor-pointer font-bold"
+                  >
+                    Próximo Lote →
+                  </button>
+                </div>
+              </div>
+            )}
 
-            <div className="flex flex-col sm:flex-row items-center gap-4">
-              {/* Items Per Page Selector */}
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-zinc-500">Por página:</span>
-                <select
-                  value={itemsPerPage}
-                  onChange={(e) => {
-                    setItemsPerPage(Number(e.target.value));
-                    setCurrentPage(1);
-                  }}
-                  aria-label="Credenciais por página"
-                  className="bg-[#0A0A0B] border border-zinc-800 hover:border-zinc-800 text-[11px] text-zinc-300 rounded px-2.5 py-1 focus:outline-none focus:border-cyan-500 cursor-pointer text-center"
-                >
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                  <option value={200}>200</option>
-                  <option value={500}>500</option>
-                  <option value={1000}>1000</option>
-                </select>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-zinc-500">Exibindo</span>
+                <span className="text-white font-bold select-all">
+                  {totalItems === 0 ? '0-0' : `${Math.min((safePage - 1) * itemsPerPage + 1, totalItems)}-${Math.min(safePage * itemsPerPage, totalItems)}`}
+                </span>
+                <span className="text-zinc-500">de</span>
+                <span className="text-cyan-400 font-bold select-all">{totalItems}</span>
+                <span className="text-zinc-500">credenciais encontradas</span>
               </div>
 
-              {/* Navigation Actions */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={safePage === 1}
-                  onClick={() => setCurrentPage(1)}
-                  className="px-2 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-bold"
-                  title="Primeira Página"
-                >
-                  &lt;&lt;
-                </button>
-                <button
-                  type="button"
-                  disabled={safePage === 1}
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-extrabold"
-                  title="Página Anterior"
-                >
-                  Anterior
-                </button>
-
-                <div className="px-3 py-1 bg-cyan-950/25 border border-cyan-900/50 text-cyan-400 rounded font-bold shrink-0">
-                  {safePage} / {totalPages}
+              <div className="flex flex-col sm:flex-row items-center gap-4">
+                {/* Items Per Page Selector */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-zinc-500">Por página:</span>
+                  <select
+                    value={itemsPerPage}
+                    onChange={(e) => {
+                      setItemsPerPage(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Credenciais por página"
+                    className="bg-[#0A0A0B] border border-zinc-800 hover:border-zinc-800 text-[11px] text-zinc-300 rounded px-2.5 py-1 focus:outline-none focus:border-cyan-500 cursor-pointer text-center"
+                  >
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value={200}>200</option>
+                    <option value={500}>500</option>
+                    <option value={1000}>1000</option>
+                  </select>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={safePage === totalPages}
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                  className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-extrabold"
-                  title="Próxima Página"
-                >
-                  Próxima
-                </button>
-                <button
-                  type="button"
-                  disabled={safePage === totalPages}
-                  onClick={() => setCurrentPage(totalPages)}
-                  className="px-2 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-bold"
-                  title="Última Página"
-                >
-                  &gt;&gt;
-                </button>
+                {/* Navigation Actions */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={safePage === 1}
+                    onClick={() => setCurrentPage(1)}
+                    className="px-2 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-bold"
+                    title="Primeira Página"
+                  >
+                    &lt;&lt;
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage === 1}
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-extrabold"
+                    title="Página Anterior"
+                  >
+                    Anterior
+                  </button>
+
+                  <div className="px-3 py-1 bg-cyan-950/25 border border-cyan-900/50 text-cyan-400 rounded font-bold shrink-0">
+                    {safePage} / {totalPages}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={safePage === totalPages}
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    className="px-2.5 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-extrabold"
+                    title="Próxima Página"
+                  >
+                    Próxima
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage === totalPages}
+                    onClick={() => setCurrentPage(totalPages)}
+                    className="px-2 py-1 bg-[#141418] border border-zinc-800 text-zinc-400 hover:text-white rounded disabled:opacity-20 hover:border-zinc-700 transition cursor-pointer select-none font-bold"
+                    title="Última Página"
+                  >
+                    &gt;&gt;
+                  </button>
+                </div>
               </div>
             </div>
           </div>

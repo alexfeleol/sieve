@@ -262,7 +262,7 @@ describe('App component', () => {
     fireEvent.click(syncBtn);
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledWith('/api/credentials', expect.anything());
+      expect(global.fetch).toHaveBeenCalledWith('/api/credentials?page=1&limit=2000', expect.anything());
     });
   });
 
@@ -495,7 +495,7 @@ describe('App component', () => {
           json: () => Promise.resolve({ success: true, added: 1 }),
         });
       }
-      if (urlStr === '/api/credentials' || urlStr.endsWith('/api/credentials')) {
+      if (urlStr === '/api/credentials' || urlStr.endsWith('/api/credentials') || urlStr.startsWith('/api/credentials?')) {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -553,7 +553,7 @@ describe('App component', () => {
       await waitFor(() => {
         expect(uploaded).toBe(true);
         const credFetches = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
-          (call) => String(call[0]) === '/api/credentials'
+          (call) => String(call[0]) === '/api/credentials' || String(call[0]).startsWith('/api/credentials?')
         );
         expect(credFetches.length).toBeGreaterThanOrEqual(2);
       });
