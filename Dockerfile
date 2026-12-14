@@ -8,7 +8,14 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Minimal production runtime
+# Stage 2: Production dependencies only
+FROM node:22-alpine AS prod-deps
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+# Stage 3: Minimal production runtime (without bundled npm/corepack/yarn CLIs)
 FROM node:22-alpine AS runner
 WORKDIR /app
 
@@ -17,14 +24,23 @@ ENV HOST=0.0.0.0
 ENV PORT=3000
 ENV SIEVE_DB_PATH=/app/data/sieve_db.json
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# Remove bundled package managers not required at runtime to reduce attack surface and eliminate npm CLI CVEs
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm \
+           /usr/local/bin/npx \
+           /usr/local/bin/corepack \
+           /usr/local/bin/yarn \
+           /usr/local/bin/yarnpkg \
+           /opt/yarn*
 
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/dist-server ./dist-server
-COPY --from=builder /app/scripts/seed_db.js ./scripts/seed_db.js
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+COPY --chown=node:node package.json ./
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/dist-server ./dist-server
+COPY --from=builder --chown=node:node /app/scripts/seed_db.js ./scripts/seed_db.js
 
-RUN mkdir -p /app/data && chown -R node:node /app
+RUN mkdir -p /app/data && chown node:node /app/data
 
 USER node
 
