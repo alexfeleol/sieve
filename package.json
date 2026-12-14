@@ -44,7 +44,7 @@
     "express": "^4.22.3",
     "ldapts": "^9.3.6",
     "lucide-react": "^1.91.0",
-    "motion": "^12.43.0",
+    "motion": "^15.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "recharts": "^3.11.3"
