@@ -1,3 +1,13 @@
 /// <reference types="vite/client" />
 
 declare const __APP_VERSION__: string;
+
+interface ImportMetaEnv {
+  readonly VITE_STATIC_MODE?: string;
+  readonly VITE_BASE_PATH?: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+

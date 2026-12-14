@@ -31,5 +31,9 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Production build
+      - name: Production build (self-hosted)
         run: npm run build
+
+      - name: Static browser build
+        run: npm run build:static
+

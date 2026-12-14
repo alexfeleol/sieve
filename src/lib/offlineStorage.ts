@@ -15,6 +15,7 @@ import {
 } from './complianceEngine';
 import {
   INITIAL_API_CONFIG,
+  INITIAL_CSV_HEADER_MAPPING,
   INITIAL_IRRELEVANT_RULES,
   INITIAL_RESET_API_CONFIG,
   INITIAL_RULES,
@@ -79,6 +80,7 @@ const KEYS = {
   USER: 'sieve_user',
   SESSION_ID: 'sieve_sess_id',
   N8N_CONFIG: 'sieve_n8n_config',
+  CSV_HEADER_MAPPING: 'sieve_csv_header_mapping',
 };
 
 const LOCAL_STORAGE_CREDENTIAL_THRESHOLD = 500;
@@ -325,14 +327,29 @@ export function saveOfflineWebhookConfig(config: WebhookConfig): void {
 export function loadOfflineOrgDomains(): string[] {
   const stored = safeGet<string[]>(KEYS.ORG_DOMAINS, INITIAL_OFFLINE_ORG_DOMAINS);
   if (Array.isArray(stored)) {
-    return stored.filter((d) => d && typeof d === 'string' && d.trim().length > 0 && d !== 'acme.corp');
+    return stored.filter((d) => d && typeof d === 'string' && d.trim().length > 0);
   }
   return [];
 }
 
 export function saveOfflineOrgDomains(domains: string[]): void {
-  const cleaned = (domains || []).filter((d) => d && typeof d === 'string' && d.trim().length > 0 && d !== 'acme.corp');
+  const cleaned = (domains || []).filter((d) => d && typeof d === 'string' && d.trim().length > 0);
   safeSet(KEYS.ORG_DOMAINS, cleaned);
+}
+
+export function loadOfflineCsvHeaderMapping(): Record<string, string> {
+  const stored = safeGet<Record<string, string>>(KEYS.CSV_HEADER_MAPPING, {});
+  return {
+    ...INITIAL_CSV_HEADER_MAPPING,
+    ...(stored && typeof stored === 'object' ? stored : {}),
+  };
+}
+
+export function saveOfflineCsvHeaderMapping(mapping: Record<string, string>): void {
+  safeSet(KEYS.CSV_HEADER_MAPPING, {
+    ...INITIAL_CSV_HEADER_MAPPING,
+    ...(mapping && typeof mapping === 'object' ? mapping : {}),
+  });
 }
 
 export function loadOfflineStats(): DashboardStats | null {
@@ -349,4 +366,72 @@ export function loadOfflineUser(): User {
 
 export function saveOfflineUser(user: User): void {
   safeSet(KEYS.USER, user);
+}
+
+export interface LocalBackupSnapshot {
+  credentials: Credential[];
+  rules: ComplianceRule[];
+  irrelevantRules: IrrelevantRule[];
+  organizationDomains: string[];
+  csvHeaderMapping: Record<string, string>;
+  sessions: Record<string, never>;
+}
+
+/**
+ * Builds a complete browser-local snapshot for encrypted AES-256-GCM export
+ * when running in Static Browser Mode (no backend server).
+ */
+export async function buildLocalBackupSnapshot(): Promise<LocalBackupSnapshot> {
+  const credentials = await loadOfflineCredentialsAsync();
+  return {
+    credentials,
+    rules: loadOfflineRules(),
+    irrelevantRules: loadOfflineIrrelevantRules(),
+    organizationDomains: loadOfflineOrgDomains(),
+    csvHeaderMapping: loadOfflineCsvHeaderMapping(),
+    sessions: {},
+  };
+}
+
+/**
+ * Restores a validated backup payload directly into browser IndexedDB and localStorage
+ * when running in Static Browser Mode.
+ */
+export function restoreLocalBackupSnapshot(payload: Record<string, unknown>): LocalBackupSnapshot {
+  const rawCredentials = Array.isArray(payload.credentials) ? (payload.credentials as Credential[]) : [];
+  const rawRules = Array.isArray(payload.rules) && payload.rules.length > 0
+    ? (payload.rules as ComplianceRule[])
+    : loadOfflineRules();
+  const rawIrrelevant = Array.isArray(payload.irrelevantRules)
+    ? (payload.irrelevantRules as IrrelevantRule[])
+    : loadOfflineIrrelevantRules();
+  const rawDomains = Array.isArray(payload.organizationDomains)
+    ? payload.organizationDomains.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+    : loadOfflineOrgDomains();
+  const rawMapping =
+    payload.csvHeaderMapping && typeof payload.csvHeaderMapping === 'object' && !Array.isArray(payload.csvHeaderMapping)
+      ? (payload.csvHeaderMapping as Record<string, string>)
+      : loadOfflineCsvHeaderMapping();
+
+  const evaluatedCredentials = rawCredentials.map((cred) => {
+    const { complianceStatus, failedRules } = evaluateCredentialOffline(cred, rawRules);
+    return { ...cred, complianceStatus, failedRules };
+  });
+
+  saveOfflineRules(rawRules);
+  saveOfflineIrrelevantRules(rawIrrelevant);
+  saveOfflineOrgDomains(rawDomains);
+  saveOfflineCsvHeaderMapping(rawMapping);
+  saveOfflineCredentials(evaluatedCredentials);
+  const stats = calculateStatsOffline(evaluatedCredentials, rawRules, rawDomains);
+  saveOfflineStats(stats);
+
+  return {
+    credentials: evaluatedCredentials,
+    rules: rawRules,
+    irrelevantRules: rawIrrelevant,
+    organizationDomains: rawDomains,
+    csvHeaderMapping: rawMapping,
+    sessions: {},
+  };
 }

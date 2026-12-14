@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { 
   Shield, Key, ClipboardList, Zap, Settings, Loader2,
-  Server, RefreshCw, Radio, LogOut, User as UserIcon, AlertCircle, X
+  Server, RefreshCw, Radio, LogOut, User as UserIcon, AlertCircle, X,
+  HardDrive, Database, Trash2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Credential, ComplianceRule, ApiTesterConfig, ResetApiConfig, WebhookConfig, User, DashboardStats, IrrelevantRule } from './types';
@@ -42,6 +43,8 @@ import {
   evaluateCredentialOffline
 } from './lib/offlineStorage';
 import { normalizeDate } from './lib/dateUtils';
+import { isStaticMode, STATIC_LOCAL_USER } from './lib/runtimeMode';
+import { buildDemoCredentials, DEMO_ORG_DOMAINS } from './lib/demoDataset';
 
 export default function App() {
   // Theme State
@@ -61,8 +64,11 @@ export default function App() {
     localStorage.setItem('sieve_theme', theme);
   }, [theme]);
 
+  const staticMode = isStaticMode();
+
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [sessionId, setSessionId] = useState<string>(() => {
+    if (staticMode) return '';
     try {
       return localStorage.getItem('sieve_sess_id') || '';
     } catch {
@@ -70,10 +76,11 @@ export default function App() {
     }
   });
   
-  // Authenticated administrator profile state (must be verified via /api/auth/me before granting access)
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  // Authenticated administrator profile state (in static mode, boots directly into isolated browser session)
+  const [currentUser, setCurrentUser] = useState<User | null>(() => (staticMode ? STATIC_LOCAL_USER : null));
 
-  const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [authChecking, setAuthChecking] = useState<boolean>(() => !staticMode);
+  const [showStaticBanner, setShowStaticBanner] = useState<boolean>(true);
 
   // Core audit dataset states - Initialized once from Local Storage without duplicate JSON parses
   const [credentials, setCredentials] = useState<Credential[]>(() => loadOfflineCredentials());
@@ -133,6 +140,15 @@ export default function App() {
         saveOfflineStats(calculatedStats);
       }
     });
+
+    if (staticMode) {
+      clearTimeout(watchdog);
+      setAuthChecking(false);
+      return () => {
+        isCancelled = true;
+        clearTimeout(watchdog);
+      };
+    }
 
     const tokenToVerify = localStorage.getItem('sieve_sess_id') || '';
 
@@ -211,6 +227,19 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (staticMode) {
+      await clearAllLocalSieveData(false);
+      const resetRules = INITIAL_OFFLINE_RULES.map(r => ({ ...r, enabled: false }));
+      setCredentials([]);
+      setOrganizationDomains([]);
+      setRules(resetRules);
+      setIrrelevantRules([]);
+      const emptyStats = calculateStatsOffline([], resetRules, []);
+      setStats(emptyStats);
+      setActionNotice(null);
+      return;
+    }
+
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -229,10 +258,41 @@ export default function App() {
     }
   };
 
+  const handleLoadDemoData = () => {
+    const demoRules = rules.length > 0 ? rules : INITIAL_OFFLINE_RULES;
+    const demoCreds = buildDemoCredentials(demoRules);
+    const mergedDomains = Array.from(new Set([...organizationDomains, ...DEMO_ORG_DOMAINS]));
+
+    setCredentials(demoCreds);
+    saveOfflineCredentials(demoCreds);
+    setOrganizationDomains(mergedDomains);
+    saveOfflineOrgDomains(mergedDomains);
+
+    const newStats = calculateStatsOffline(demoCreds, demoRules, mergedDomains);
+    setStats(newStats);
+    saveOfflineStats(newStats);
+    setActionNotice(null);
+  };
+
   // ----------------------------------------------------------------------------
   // CENTRAL DATA-SYNC DRIVER (Local Storage First with Optional API Synchronization)
   // ----------------------------------------------------------------------------
   const loadApplicationState = async (token = sessionId, force = false) => {
+    if (staticMode) {
+      const localCreds = await loadOfflineCredentialsAsync();
+      const localRules = loadOfflineRules();
+      const localIrr = loadOfflineIrrelevantRules();
+      const localDomains = loadOfflineOrgDomains();
+      setCredentials(localCreds);
+      setRules(localRules);
+      setIrrelevantRules(localIrr);
+      setOrganizationDomains(localDomains);
+      const computed = calculateStatsOffline(localCreds, localRules, localDomains);
+      setStats(computed);
+      saveOfflineStats(computed);
+      return;
+    }
+
     if (isSyncing && !force) return;
     setIsSyncing(true);
 
@@ -424,6 +484,11 @@ export default function App() {
       setStats(newStats);
       saveOfflineStats(newStats);
 
+      if (staticMode) {
+        setActionNotice(null);
+        return;
+      }
+
       try {
         const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
         const res = await fetch('/api/credentials/upload', {
@@ -468,6 +533,8 @@ export default function App() {
     setStats(newStats);
     saveOfflineStats(newStats);
 
+    if (staticMode) return;
+
     try {
       const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
       const res = await fetch('/api/credentials/delete-many', {
@@ -501,6 +568,8 @@ export default function App() {
     setStats(newStats);
     saveOfflineStats(newStats);
 
+    if (staticMode) return;
+
     try {
       const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
       const res = await fetch('/api/credentials/clear-all', {
@@ -529,6 +598,13 @@ export default function App() {
   // ----------------------------------------------------------------------------
   const handleTestSelected = async (ids: string[]) => {
     if (ids.length === 0) return;
+    if (staticMode) {
+      setActionNotice({
+        type: 'warning',
+        message: 'Validação corporativa ativa (AD/LDAPS/SSO/API) requer a versão self-hosted do Sieve (Node.js ou Docker).',
+      });
+      return;
+    }
     setIsTesting(true);
     setActionNotice(null);
     setTestProgress({ current: 0, total: ids.length });
@@ -617,6 +693,8 @@ export default function App() {
     setStats(newStats);
     saveOfflineStats(newStats);
 
+    if (staticMode) return;
+
     const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
     try {
       const res = await fetch(`/api/credentials/${encodeURIComponent(updatedCred.id)}`, {
@@ -652,6 +730,8 @@ export default function App() {
     const newStats = calculateStatsOffline(updated, rules, organizationDomains);
     setStats(newStats);
     saveOfflineStats(newStats);
+
+    if (staticMode) return;
 
     const effectiveToken = sessionId || localStorage.getItem('sieve_sess_id') || '';
     try {
@@ -696,6 +776,8 @@ export default function App() {
     setStats(newStats);
     saveOfflineStats(newStats);
 
+    if (staticMode) return;
+
     try {
       const res = await fetch('/api/rules/update', {
         method: 'POST',
@@ -737,6 +819,8 @@ export default function App() {
     const newStats = calculateStatsOffline(reevaluated, updatedRules, organizationDomains);
     setStats(newStats);
     saveOfflineStats(newStats);
+
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/rules/create', {
@@ -783,6 +867,8 @@ export default function App() {
     setStats(newStats);
     saveOfflineStats(newStats);
 
+    if (staticMode) return;
+
     try {
       const res = await fetch(`/api/rules/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -802,30 +888,32 @@ export default function App() {
 
   const handleRestoreDefaultRules = async () => {
     let updatedRules = INITIAL_OFFLINE_RULES.map(r => ({ ...r, enabled: false }));
-    try {
-      const token = sessionId || localStorage.getItem('sieve_sess_id') || '';
-      const res = await fetch('/api/rules/restore-defaults', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        }
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data?.rules && Array.isArray(data.rules) && data.rules.length > 0) {
-          updatedRules = data.rules;
-        }
-      } else {
-        const err = await res.json().catch(() => null);
-        setActionNotice({
-          type: 'error',
-          message: err?.error || `Falha ao restaurar regras padrão no servidor (HTTP ${res.status}).`,
+    if (!staticMode) {
+      try {
+        const token = sessionId || localStorage.getItem('sieve_sess_id') || '';
+        const res = await fetch('/api/rules/restore-defaults', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          }
         });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.rules && Array.isArray(data.rules) && data.rules.length > 0) {
+            updatedRules = data.rules;
+          }
+        } else {
+          const err = await res.json().catch(() => null);
+          setActionNotice({
+            type: 'error',
+            message: err?.error || `Falha ao restaurar regras padrão no servidor (HTTP ${res.status}).`,
+          });
+        }
+      } catch {
+        setActionNotice({ type: 'warning', message: 'Regras padrão restauradas localmente; servidor indisponível.' });
       }
-    } catch {
-      setActionNotice({ type: 'warning', message: 'Regras padrão restauradas localmente; servidor indisponível.' });
     }
 
     setRules(updatedRules);
@@ -846,6 +934,8 @@ export default function App() {
     const updated = irrelevantRules.map(r => r.id === updatedRule.id ? updatedRule : r);
     setIrrelevantRules(updated);
     saveOfflineIrrelevantRules(updated);
+
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/irrelevant-rules/update', {
@@ -878,6 +968,8 @@ export default function App() {
     const updated = [...irrelevantRules, newRule];
     setIrrelevantRules(updated);
     saveOfflineIrrelevantRules(updated);
+
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/irrelevant-rules/create', {
@@ -914,6 +1006,8 @@ export default function App() {
     setIrrelevantRules(updated);
     saveOfflineIrrelevantRules(updated);
 
+    if (staticMode) return;
+
     try {
       const res = await fetch(`/api/irrelevant-rules/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -934,6 +1028,7 @@ export default function App() {
   const handleUpdateApiConfig = async (newApiConfig: ApiTesterConfig) => {
     setApiConfig(newApiConfig);
     saveOfflineApiConfig(newApiConfig);
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/tester/config', {
@@ -959,6 +1054,7 @@ export default function App() {
   const handleUpdateWebhookConfig = async (newWebhookConfig: WebhookConfig) => {
     setWebhookConfig(newWebhookConfig);
     saveOfflineWebhookConfig(newWebhookConfig);
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/webhook/config', {
@@ -984,6 +1080,7 @@ export default function App() {
   const handleUpdateResetApiConfig = async (newResetConfig: ResetApiConfig) => {
     setResetApiConfig(newResetConfig);
     saveOfflineResetApiConfig(newResetConfig);
+    if (staticMode) return;
 
     try {
       const res = await fetch('/api/tester/reset-config', {
@@ -1008,6 +1105,13 @@ export default function App() {
 
   const handleResetSelected = async (ids: string[]) => {
     if (ids.length === 0) return;
+    if (staticMode) {
+      setActionNotice({
+        type: 'warning',
+        message: 'Reset remoto de senha em diretórios corporativos requer a versão self-hosted do Sieve (Node.js ou Docker).',
+      });
+      return;
+    }
     setIsTesting(true);
     setActionNotice(null);
     try {
@@ -1103,65 +1207,97 @@ export default function App() {
 
         {/* Sync panel indicator */}
         <div className="hidden sm:flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            aria-label={`Configurar Notificador Webhook (${!isWebhookConfigured ? 'não configurado' : webhookConfig?.enabled ? 'ativo' : 'desativado'})`}
-            title={!isWebhookConfigured ? 'Webhook não configurado. Clique para configurar.' : webhookConfig?.enabled ? 'Notificador Webhook ativo' : 'Notificador Webhook desativado'}
-            className="flex items-center gap-1.5 bg-[#0A0A0B] border border-slate-800/50 hover:border-slate-700/80 px-3 py-1.5 rounded-full text-[10px] font-mono text-slate-400 cursor-pointer transition focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-          >
-            <Radio className={`w-3 h-3 ${!isWebhookConfigured ? 'text-slate-600' : webhookConfig?.enabled ? 'text-emerald-400 animate-pulse' : 'text-slate-500'}`} />
-            <span>Notificador Webhook: </span>
-            <span className={
-              !isWebhookConfigured
-                ? 'text-slate-500 font-normal'
-                : webhookConfig?.enabled
-                  ? 'text-emerald-400 font-bold'
-                  : 'text-amber-500/80'
-            }>
-              {!isWebhookConfigured ? 'NÃO CONFIGURADO' : webhookConfig?.enabled ? 'ATIVO' : 'DESATIVADO'}
-            </span>
-          </button>
+          {staticMode ? (
+            <div
+              className="flex items-center gap-1.5 bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/50 px-3 py-1.5 rounded-full text-[10px] font-mono text-cyan-800 dark:text-cyan-300"
+              title="Armazenamento exclusivo no seu navegador (IndexedDB + localStorage)"
+            >
+              <HardDrive className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
+              <span className="font-bold">MODO NAVEGADOR LOCAL</span>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                aria-label={`Configurar Notificador Webhook (${!isWebhookConfigured ? 'não configurado' : webhookConfig?.enabled ? 'ativo' : 'desativado'})`}
+                title={!isWebhookConfigured ? 'Webhook não configurado. Clique para configurar.' : webhookConfig?.enabled ? 'Notificador Webhook ativo' : 'Notificador Webhook desativado'}
+                className="flex items-center gap-1.5 bg-[#0A0A0B] border border-slate-800/50 hover:border-slate-700/80 px-3 py-1.5 rounded-full text-[10px] font-mono text-slate-400 cursor-pointer transition focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+              >
+                <Radio className={`w-3 h-3 ${!isWebhookConfigured ? 'text-slate-600' : webhookConfig?.enabled ? 'text-emerald-400 animate-pulse' : 'text-slate-500'}`} />
+                <span>Notificador Webhook: </span>
+                <span className={
+                  !isWebhookConfigured
+                    ? 'text-slate-500 font-normal'
+                    : webhookConfig?.enabled
+                      ? 'text-emerald-400 font-bold'
+                      : 'text-amber-500/80'
+                }>
+                  {!isWebhookConfigured ? 'NÃO CONFIGURADO' : webhookConfig?.enabled ? 'ATIVO' : 'DESATIVADO'}
+                </span>
+              </button>
 
-          <button
-            onClick={() => {
-              if (isSyncing) return;
-              loadApplicationState();
-            }}
-            disabled={isSyncing}
-            aria-label="Sincronizar banco de dados"
-            className="p-1.5 bg-[#141418] hover:bg-[#1A1A1E] border border-slate-800/60 text-slate-400 rounded transition hover:text-white shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-            title="Atualizar Notificador Webhook e Banco de Dados"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-cyan-400' : ''}`} />
-          </button>
+              <button
+                onClick={() => {
+                  if (isSyncing) return;
+                  loadApplicationState();
+                }}
+                disabled={isSyncing}
+                aria-label="Sincronizar banco de dados"
+                className="p-1.5 bg-[#141418] hover:bg-[#1A1A1E] border border-slate-800/60 text-slate-400 rounded transition hover:text-white shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                title="Atualizar Notificador Webhook e Banco de Dados"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-cyan-400' : ''}`} />
+              </button>
+            </>
+          )}
         </div>
 
-        {/* User profile & Logout button */}
+        {/* User profile & Logout / Clear Local Data button */}
         <div className="flex items-center gap-3 border-l border-slate-800/80 pl-4">
-          <button
-            onClick={() => setActiveTab('profile')}
-            className="text-right hover:opacity-80 transition cursor-pointer text-left"
-            title="Abrir Meu Perfil"
-          >
-            <div className="text-xs font-bold text-slate-200">{currentUser.name}</div>
-            <div className="text-[9px] text-cyan-400 tracking-wider uppercase font-mono">Administrador</div>
-          </button>
-          <button
-            onClick={() => setActiveTab('profile')}
-            title="Abrir Meu Perfil"
-            className="w-8 h-8 rounded-full bg-cyan-950/60 border border-cyan-800/60 flex items-center justify-center text-xs text-cyan-300 font-bold font-mono hover:border-cyan-500 transition cursor-pointer"
-          >
-            {currentUser.name.substring(0, 2).toUpperCase()}
-          </button>
-          <button
-            onClick={handleLogout}
-            aria-label="Sair do sistema"
-            title="Encerrar sessão segura"
-            className="p-1.5 bg-[#141418] hover:bg-rose-950/40 border border-slate-800/60 hover:border-rose-800/60 text-slate-400 hover:text-rose-400 rounded transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
+          {staticMode ? (
+            <>
+              <div className="text-right">
+                <div className="text-xs font-bold text-slate-200">{currentUser.name}</div>
+                <div className="text-[9px] text-cyan-400 tracking-wider uppercase font-mono">Offline / Privado</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Limpar dados locais"
+                title="Limpar todos os dados armazenados neste navegador"
+                className="p-1.5 bg-[#141418] hover:bg-rose-950/40 border border-slate-800/60 hover:border-rose-800/60 text-slate-400 hover:text-rose-400 rounded transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => setActiveTab('profile')}
+                className="text-right hover:opacity-80 transition cursor-pointer text-left"
+                title="Abrir Meu Perfil"
+              >
+                <div className="text-xs font-bold text-slate-200">{currentUser.name}</div>
+                <div className="text-[9px] text-cyan-400 tracking-wider uppercase font-mono">Administrador</div>
+              </button>
+              <button
+                onClick={() => setActiveTab('profile')}
+                title="Abrir Meu Perfil"
+                className="w-8 h-8 rounded-full bg-cyan-950/60 border border-cyan-800/60 flex items-center justify-center text-xs text-cyan-300 font-bold font-mono hover:border-cyan-500 transition cursor-pointer"
+              >
+                {currentUser.name.substring(0, 2).toUpperCase()}
+              </button>
+              <button
+                onClick={handleLogout}
+                aria-label="Sair do sistema"
+                title="Encerrar sessão segura"
+                className="p-1.5 bg-[#141418] hover:bg-rose-950/40 border border-slate-800/60 hover:border-rose-800/60 text-slate-400 hover:text-rose-400 rounded transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -1243,18 +1379,20 @@ export default function App() {
                 <span>Configurações</span>
               </button>
 
-              <button
-                onClick={() => setActiveTab('profile')}
-                aria-label="Perfil"
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg font-mono text-xs text-left transition uppercase tracking-wider cursor-pointer font-bold focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                  activeTab === 'profile'
-                    ? 'bg-slate-800/50 border border-slate-700 text-cyan-400'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/20 border border-transparent'
-                }`}
-              >
-                <UserIcon className="w-4 h-4 shrink-0 text-cyan-400" />
-                <span>Perfil</span>
-              </button>
+              {!staticMode && (
+                <button
+                  onClick={() => setActiveTab('profile')}
+                  aria-label="Perfil"
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg font-mono text-xs text-left transition uppercase tracking-wider cursor-pointer font-bold focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                    activeTab === 'profile'
+                      ? 'bg-slate-800/50 border border-slate-700 text-cyan-400'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/20 border border-transparent'
+                  }`}
+                >
+                  <UserIcon className="w-4 h-4 shrink-0 text-cyan-400" />
+                  <span>Perfil</span>
+                </button>
+              )}
             </nav>
           </div>
 
@@ -1270,6 +1408,40 @@ export default function App() {
 
         {/* Active Content Body */}
         <main className="flex-1 p-6 md:p-8 overflow-y-auto w-full max-w-none">
+
+          {staticMode && showStaticBanner && (
+            <div
+              role="status"
+              className="mb-6 p-3.5 rounded-xl border bg-cyan-50/80 dark:bg-cyan-950/25 border-cyan-200 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start sm:items-center gap-2.5">
+                <HardDrive className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <b>Modo Navegador Local:</b> seus dados ficam salvos exclusivamente neste dispositivo (IndexedDB / localStorage) e nunca são enviados a nenhum servidor.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {credentials.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={handleLoadDemoData}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 dark:bg-cyan-500/20 dark:hover:bg-cyan-500/30 border border-cyan-700/20 dark:border-cyan-500/40 text-white dark:text-cyan-200 text-[10px] font-bold uppercase tracking-wider cursor-pointer transition"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    Carregar Demo (@acme.corp)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowStaticBanner(false)}
+                  aria-label="Ocultar aviso de modo local"
+                  className="p-1 hover:bg-cyan-200/60 dark:hover:bg-white/10 rounded transition cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {actionNotice && (
             <div
@@ -1394,17 +1566,24 @@ export default function App() {
                   onUpdateDomains={(newDomains) => {
                     setOrganizationDomains(newDomains);
                     saveOfflineOrgDomains(newDomains);
-                    loadApplicationState();
+                    if (staticMode) {
+                      const recomputed = calculateStatsOffline(credentials, rules, newDomains);
+                      setStats(recomputed);
+                      saveOfflineStats(recomputed);
+                    } else {
+                      loadApplicationState();
+                    }
                   }}
                   webhookConfig={webhookConfig}
                   onUpdateWebhookConfig={handleUpdateWebhookConfig}
                   onDatabaseRestored={loadApplicationState}
+                  onLoadDemoData={staticMode ? handleLoadDemoData : undefined}
                   theme={theme}
                   onThemeChange={setTheme}
                 />
               )}
 
-              {activeTab === 'profile' && (
+              {!staticMode && activeTab === 'profile' && (
                 <UserProfile
                   sessionId={sessionId}
                   currentUser={currentUser}

@@ -10,6 +10,8 @@ import { motion } from 'motion/react';
 import { matchAliases } from '../lib/complianceEngine';
 import { resolveStealerFamily } from '../lib/stealerInference';
 import { normalizeDate } from '../lib/dateUtils';
+import { isStaticMode } from '../lib/runtimeMode';
+import { loadOfflineCsvHeaderMapping } from '../lib/offlineStorage';
 import { normalizeContext } from '../lib/normalizeContext';
 import { INITIAL_CSV_HEADER_MAPPING } from '../lib/defaults';
 import { escapeCsvValue, getCredentialIdentityKey } from '../lib/csvUtils';
@@ -156,6 +158,14 @@ export default function CredentialsTable({
   const [csvHeaderMapping, setCsvHeaderMapping] = useState(DEFAULT_CSV_HEADER_MAPPING);
 
   React.useEffect(() => {
+    if (isStaticMode()) {
+      setCsvHeaderMapping({
+        ...DEFAULT_CSV_HEADER_MAPPING,
+        ...loadOfflineCsvHeaderMapping(),
+      });
+      return;
+    }
+
     let isMounted = true;
     const token = localStorage.getItem('sieve_sess_id');
     fetch('/api/csv-header-mapping', {
@@ -174,7 +184,7 @@ export default function CredentialsTable({
       .then((data) => {
         if (!isMounted || !data) return;
         if (data.success && data.mapping) {
-          setCsvHeaderMapping(prev => ({
+          setCsvHeaderMapping(() => ({
             ...DEFAULT_CSV_HEADER_MAPPING,
             ...data.mapping
           }));
@@ -198,6 +208,15 @@ export default function CredentialsTable({
     const trimmed = search.trim();
     if (!trimmed) {
       setPasswordMatchIds([]);
+      return;
+    }
+
+    if (isStaticMode()) {
+      const q = trimmed.toLowerCase();
+      const matched = credentials
+        .filter((c) => c.password && String(c.password).toLowerCase().includes(q))
+        .map((c) => c.id);
+      setPasswordMatchIds(matched);
       return;
     }
 
@@ -230,7 +249,7 @@ export default function CredentialsTable({
       clearTimeout(delayDebounce);
       controller.abort();
     };
-  }, [search]);
+  }, [search, credentials]);
 
   // Table selection state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -894,6 +913,10 @@ export default function CredentialsTable({
       return;
     }
 
+    if (isStaticMode()) {
+      return;
+    }
+
     setRevealingId(id);
     try {
       const token = localStorage.getItem('sieve_sess_id');
@@ -949,6 +972,12 @@ export default function CredentialsTable({
           localMap[c.id] = c.password;
         }
       });
+
+      if (isStaticMode()) {
+        setRevealedPasswords(localMap);
+        setRevealedAll(true);
+        return;
+      }
 
       const token = localStorage.getItem('sieve_sess_id');
       const targetIds = sortedCredentials.map(c => c.id);

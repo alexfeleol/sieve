@@ -71,6 +71,19 @@ docker compose up -d --build
 
 Available at `http://127.0.0.1:3000` with persistent storage in `./data` and built-in `/api/health` healthcheck.
 
+### Option 4: Static Browser-Only Mode (Zero Backend / GitHub Pages)
+
+To host a public or single-browser edition with **zero server-side data custody** (all data stays strictly inside each visitor's IndexedDB & `localStorage`), build with `VITE_STATIC_MODE=true`:
+
+```bash
+npm ci
+npm run build:static
+```
+
+- **Per-visitor browser isolation:** No database, accounts, or backend server required — includes 1-click fictional `@acme.corp` demo data and client-side AES-256-GCM encrypted backup/restore.
+- **GitHub Pages ready:** Enable **Settings → Pages → Source: GitHub Actions** to deploy automatically via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) (automatically sets `VITE_BASE_PATH="/<repo>/"`).
+- **Scope:** CSV/JSON ingestion, Executive Dashboard, masked table, local password search, compliance rules, PDF Executive Briefing, and encrypted backups run 100% in the browser. Active network integrations (AD/LDAPS, Entra ID, OIDC, Remote Reset, n8n, Collector, Webhooks) require self-hosted execution (Options 1–3).
+
 ### 🌱 Demo Data (Optional)
 
 After completing initial admin setup in the browser, load 50 mock credentials (`@acme.corp`):

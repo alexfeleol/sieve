@@ -5,8 +5,9 @@ import {
   Globe2, CheckCircle2, ShieldAlert, Cpu, Activity, KeyRound,
   Layers, RefreshCw, Clock, Copy, Check, AlertCircle, Loader2,
   Server, ShieldCheck, Eye, EyeOff, Cloud, Database, Wifi,
-  Download, Send, CloudDownload
+  Download, Send, CloudDownload, ExternalLink
 } from 'lucide-react';
+import { isStaticMode, STATIC_MODE_REPO_URL } from '../lib/runtimeMode';
 
 interface TesterSetupProps {
   apiConfig: ApiTesterConfig;
@@ -279,12 +280,15 @@ export default function TesterSetup({
     }
   }, [sessionId]);
 
+  const staticMode = isStaticMode();
+
   useEffect(() => {
+    if (staticMode) return;
     const controller = new AbortController();
     fetchN8nConfig(controller.signal);
     fetchCollectorConfig(controller.signal);
     return () => controller.abort();
-  }, [fetchN8nConfig, fetchCollectorConfig]);
+  }, [fetchN8nConfig, fetchCollectorConfig, staticMode]);
 
   const handleSaveCollectorConfig = async () => {
     setIsSavingCollector(true);
@@ -710,6 +714,77 @@ export default function TesterSetup({
       });
     }
   };
+
+  if (staticMode) {
+    return (
+      <div className="max-w-3xl mx-auto animate-fadeIn font-sans">
+        <div className="bg-white dark:bg-[#0E0E11] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 shadow-xl space-y-6">
+          <div className="flex items-start gap-4 border-b border-zinc-200 dark:border-zinc-800/80 pb-5">
+            <div className="w-11 h-11 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800/60 flex items-center justify-center shrink-0">
+              <Server className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[10px] font-mono uppercase tracking-widest font-bold text-cyan-700 dark:text-cyan-400">
+                Modo Navegador Local (Sem Backend)
+              </div>
+              <h2 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-100">
+                Integrações Ativas Requerem Execução Self-Hosted
+              </h2>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Nesta versão hospedada estática, todos os seus dados permanecem exclusivamente no seu navegador (IndexedDB / localStorage) sem nenhum servidor intermediário. Por segurança e limitações do navegador (TCP/CORS), as integrações de rede ativa ficam disponíveis apenas ao rodar o Sieve localmente via Node.js ou Docker.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div className="bg-zinc-50 dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800/60 rounded-lg p-4 space-y-2">
+              <div className="font-mono text-[10px] uppercase tracking-wider font-bold text-emerald-700 dark:text-emerald-400">
+                Disponível Aqui no Navegador
+              </div>
+              <ul className="space-y-1.5 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                <li>• Importação de CSV/JSON e deduplicação local</li>
+                <li>• Dashboard Executivo, filtros e Briefing em PDF</li>
+                <li>• Políticas de conformidade e regras de irrelevância</li>
+                <li>• Exportação CSV segura e backup cifrado AES-256-GCM</li>
+              </ul>
+            </div>
+
+            <div className="bg-zinc-50 dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800/60 rounded-lg p-4 space-y-2">
+              <div className="font-mono text-[10px] uppercase tracking-wider font-bold text-amber-700 dark:text-amber-400">
+                Exclusivo da Versão Self-Hosted
+              </div>
+              <ul className="space-y-1.5 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                <li>• Validação ativa em Active Directory / LDAPS / Entra ID / OIDC</li>
+                <li>• Reset remoto de senha no diretório corporativo</li>
+                <li>• Integração bidirecional n8n (Pull / Push / Export)</li>
+                <li>• Coletor agendado de feeds CTI e alertas via Webhook</li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="bg-zinc-50 dark:bg-[#08080A] border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-zinc-500 dark:text-zinc-400 block">
+                Suba sua própria instância em segundos
+              </span>
+              <code className="text-xs font-mono text-zinc-900 dark:text-cyan-300 block">
+                git clone {STATIC_MODE_REPO_URL}.git && cd sieve && docker compose up -d
+              </code>
+            </div>
+            <a
+              href={STATIC_MODE_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 dark:bg-cyan-500/20 dark:hover:bg-cyan-500/30 border border-cyan-700/20 dark:border-cyan-500/40 text-white dark:text-cyan-200 text-xs font-mono font-bold uppercase tracking-wider shrink-0 transition"
+            >
+              <span>Ver no GitHub</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn font-sans">

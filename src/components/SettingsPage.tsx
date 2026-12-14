@@ -7,7 +7,14 @@ import {
 import { motion } from 'motion/react';
 import { WebhookConfig, BackupFile } from '../types';
 import { encryptBackup, decryptBackup, getBackupAlgorithmLabel } from '../lib/crypto';
-import { clearAllLocalSieveData } from '../lib/offlineStorage';
+import {
+  clearAllLocalSieveData,
+  loadOfflineCsvHeaderMapping,
+  saveOfflineCsvHeaderMapping,
+  buildLocalBackupSnapshot,
+  restoreLocalBackupSnapshot,
+} from '../lib/offlineStorage';
+import { isStaticMode } from '../lib/runtimeMode';
 import { INITIAL_CSV_HEADER_MAPPING } from '../lib/defaults';
 import { Modal } from './Modal';
 
@@ -18,6 +25,7 @@ interface SettingsPageProps {
   webhookConfig: WebhookConfig | null;
   onUpdateWebhookConfig: (config: WebhookConfig) => void;
   onDatabaseRestored?: () => void;
+  onLoadDemoData?: () => void;
   theme?: 'dark' | 'light';
   onThemeChange?: (theme: 'dark' | 'light') => void;
 }
@@ -29,9 +37,11 @@ export default function SettingsPage({
   webhookConfig,
   onUpdateWebhookConfig,
   onDatabaseRestored,
+  onLoadDemoData,
   theme = 'dark',
   onThemeChange
 }: SettingsPageProps) {
+  const staticMode = isStaticMode();
   // --- Domains Local States ---
   const [newDomain, setNewDomain] = useState('');
   const [loading, setLoading] = useState(false);
@@ -48,6 +58,13 @@ export default function SettingsPage({
   const [csvMappingError, setCsvMappingError] = useState('');
 
   useEffect(() => {
+    if (staticMode) {
+      setCsvMapping(loadOfflineCsvHeaderMapping());
+      return () => {
+        if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+      };
+    }
+
     const abortCtrl = new AbortController();
     const fetchCsvMapping = async () => {
       try {
@@ -75,13 +92,21 @@ export default function SettingsPage({
       abortCtrl.abort();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
     };
-  }, [sessionId]);
+  }, [sessionId, staticMode]);
 
   const handleUpdateCsvMapping = async (e: React.FormEvent) => {
     e.preventDefault();
     setCsvMappingLoading(true);
     setCsvMappingSuccess('');
     setCsvMappingError('');
+
+    if (staticMode) {
+      saveOfflineCsvHeaderMapping(csvMapping);
+      setCsvMappingSuccess('Mapeamento de colunas CSV salvo localmente no navegador!');
+      setCsvMappingLoading(false);
+      return;
+    }
+
     try {
       const res = await fetch('/api/csv-header-mapping', {
         method: 'POST',
@@ -159,11 +184,13 @@ export default function SettingsPage({
 
   const executeClearLocalStorage = async () => {
     try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: sessionId ? { Authorization: `Bearer ${sessionId}` } : undefined,
-      }).catch(() => {});
+      if (!staticMode) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: sessionId ? { Authorization: `Bearer ${sessionId}` } : undefined,
+        }).catch(() => {});
+      }
       await clearAllLocalSieveData(true);
       setShowClearStorageModal(false);
       setBackupSuccess('Armazenamento local limpo com sucesso! Caches, IndexedDB e sessão do navegador foram removidos.');
@@ -187,19 +214,24 @@ export default function SettingsPage({
     setBackupSuccess('');
     setExporting(true);
     setExportProgress(15);
-    setExportStatusText('Obtendo base de dados do servidor...');
+    setExportStatusText(staticMode ? 'Coletando dados locais do navegador...' : 'Obtendo base de dados do servidor...');
 
     try {
-      const res = await fetch('/api/database/backup', {
-        headers: {
-          Authorization: `Bearer ${sessionId}`
-        }
-      });
-      if (!res.ok) throw new Error('Não foi possível obter os dados do servidor.');
+      let dbContent: unknown;
+      if (staticMode) {
+        dbContent = await buildLocalBackupSnapshot();
+      } else {
+        const res = await fetch('/api/database/backup', {
+          headers: {
+            Authorization: `Bearer ${sessionId}`
+          }
+        });
+        if (!res.ok) throw new Error('Não foi possível obter os dados do servidor.');
+        dbContent = await res.json();
+      }
       
       setExportProgress(35);
       setExportStatusText('Processando registros do banco...');
-      const dbContent = await res.json();
       
       // Encrypt the content with strong AES-256-GCM (PBKDF2 600,000 iterations)
       setExportProgress(55);
@@ -296,20 +328,22 @@ export default function SettingsPage({
           throw new Error('O arquivo não possui uma assinatura de criptografia válida ou sua estrutura é incompatível.');
         }
 
-        // Prompt for password if they import legacy but we want to make password optional or enforce it for everything. 
-        // Let's allow legacy and gently ask to export encrypted.
-        const res = await fetch('/api/database/restore', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionId}`
-          },
-          body: JSON.stringify(parsedData)
-        });
+        if (staticMode) {
+          restoreLocalBackupSnapshot(backupRecord);
+        } else {
+          const res = await fetch('/api/database/restore', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${sessionId}`
+            },
+            body: JSON.stringify(parsedData)
+          });
 
-        if (!res.ok) {
-          const errData = await res.json();
-          throw new Error(errData.error || 'Erro ao gravar os dados restaurados.');
+          if (!res.ok) {
+            const errData = await res.json();
+            throw new Error(errData.error || 'Erro ao gravar os dados restaurados.');
+          }
         }
 
         setBackupSuccess('Restauração de backup legada sem criptografia realizada com sucesso. Recomendamos gerar um novo backup criptografado!');
@@ -381,20 +415,28 @@ export default function SettingsPage({
 
       const credCount = backupRecord.credentials.length;
       setImportProgress(80);
-      setImportStatusText(`Gravando ${credCount} credenciais no banco do servidor...`);
+      setImportStatusText(
+        staticMode
+          ? `Gravando ${credCount} credenciais no armazenamento local do navegador...`
+          : `Gravando ${credCount} credenciais no banco do servidor...`
+      );
 
-      const res = await fetch('/api/database/restore', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionId}`
-        },
-        body: JSON.stringify(parsedData)
-      });
+      if (staticMode) {
+        restoreLocalBackupSnapshot(backupRecord);
+      } else {
+        const res = await fetch('/api/database/restore', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionId}`
+          },
+          body: JSON.stringify(parsedData)
+        });
 
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error || 'Erro ao persistir o banco restaurado.');
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.error || 'Erro ao persistir o banco restaurado.');
+        }
       }
 
       setImportProgress(100);
@@ -455,6 +497,14 @@ export default function SettingsPage({
       return;
     }
 
+    if (staticMode) {
+      const nextDomains = [...domains, domainClean];
+      onUpdateDomains(nextDomains);
+      setNewDomain('');
+      setSuccess(`Domínio "${domainClean}" cadastrado localmente!`);
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/organization-domains', {
@@ -475,7 +525,7 @@ export default function SettingsPage({
         const errData = await res.json();
         setError(errData.error || 'Erro ao cadastrar domínio.');
       }
-    } catch (err) {
+    } catch {
       setError('Falha na comunicação com o servidor.');
     } finally {
       setLoading(false);
@@ -485,6 +535,14 @@ export default function SettingsPage({
   const handleDeleteDomain = async (domain: string) => {
     setError('');
     setSuccess('');
+
+    if (staticMode) {
+      const nextDomains = domains.filter((d) => d !== domain);
+      onUpdateDomains(nextDomains);
+      setSuccess(`Domínio "${domain}" removido localmente.`);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -505,7 +563,7 @@ export default function SettingsPage({
         const errData = await res.json();
         setError(errData.error || 'Erro ao remover domínio.');
       }
-    } catch (err) {
+    } catch {
       setError('Falha na comunicação com o servidor.');
     } finally {
       setLoading(false);
@@ -529,7 +587,7 @@ export default function SettingsPage({
       await onUpdateWebhookConfig(updatedConfig);
       setWebhookSaveStatus('Integração de Webhook salva com sucesso!');
       setTimeout(() => setWebhookSaveStatus(''), 4000);
-    } catch (err) {
+    } catch {
       setWebhookSaveStatus('Erro ao atualizar webhook.');
     } finally {
       setSavingWebhook(false);
@@ -537,6 +595,11 @@ export default function SettingsPage({
   };
 
   const handleTriggerTestWebhook = async () => {
+    if (staticMode) {
+      setWebhookTestStatus('Disparo de Webhooks requer a versão self-hosted do Sieve (Node.js ou Docker).');
+      return;
+    }
+
     if (!webhookUrl) {
       setWebhookTestStatus('Erro: URL do webhook em branco.');
       return;
@@ -560,7 +623,7 @@ export default function SettingsPage({
         const d = await res.json();
         setWebhookTestStatus(`Erro: ${d.error}`);
       }
-    } catch (e) {
+    } catch {
       setWebhookTestStatus('Erro de rede ao conectar.');
     } finally {
       setIsTestingWebhook(false);
@@ -732,6 +795,15 @@ export default function SettingsPage({
                 Conecte o Sieve diretamente com seus canais internos por meio de Webhooks do Discord, Slack ou MS Teams para receber alertas instantâneos de conformidade em lotes importados ou análises de senha de funcionários.
               </p>
             </div>
+
+            {staticMode && (
+              <div className="p-3.5 rounded-lg border bg-amber-50 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs font-mono flex items-start gap-2.5">
+                <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  O disparo de notificações via Webhook requer o backend self-hosted (Node.js ou Docker). No Modo Navegador Local, nenhuma requisição externa é disparada.
+                </span>
+              </div>
+            )}
 
             {webhookSaveStatus && (
               <div className="p-3 bg-emerald-950/20 border border-emerald-900 text-emerald-300 rounded-lg text-xs font-mono animate-fadeIn">
@@ -1010,6 +1082,33 @@ export default function SettingsPage({
                   </button>
                 </div>
               </div>
+
+              {staticMode && onLoadDemoData && (
+                <div className="bg-zinc-50 dark:bg-[#0A0A0B] border border-zinc-200 dark:border-zinc-800 p-5 rounded-lg flex flex-col justify-between space-y-4 text-xs font-mono md:col-span-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <span className="font-bold text-zinc-900 dark:text-zinc-200 block text-xs flex items-center gap-1.5 font-sans">
+                        <Database className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                        Base Fictícia de Demonstração (@acme.corp)
+                      </span>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-500 leading-relaxed font-sans block">
+                        Carregue um conjunto de credenciais fictícias diretamente no IndexedDB do seu navegador para testar gráficos, regras e relatórios sem enviar arquivos reais.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onLoadDemoData();
+                        setBackupSuccess('Base fictícia de demonstração (@acme.corp) carregada localmente no navegador!');
+                      }}
+                      className="shrink-0 bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/30 dark:hover:bg-cyan-900/40 border border-cyan-200 dark:border-cyan-800/70 text-cyan-800 dark:text-cyan-300 font-bold px-4 py-2.5 rounded-lg cursor-pointer transition uppercase text-[10px] tracking-wider font-mono flex items-center justify-center gap-1.5"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      Carregar Dados Demo
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

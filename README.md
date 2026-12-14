@@ -89,6 +89,19 @@ docker compose up -d --build
 ```
 A aplicação ficará disponível em `http://127.0.0.1:3000` com persistência automática em `./data` e healthcheck integrado em `/api/health`.
 
+### Opção 4: Modo Navegador Local / Hospedagem Estática (Zero Backend)
+
+Para disponibilizar uma instância pública demonstrativa ou de uso individual sem banco de dados e **sem que nenhum dado de visitantes passe por um servidor**, compile o frontend com `VITE_STATIC_MODE=true`:
+
+```bash
+npm ci
+npm run build:static
+```
+
+- **Isolamento total por visitante:** Os dados ficam exclusivamente no **IndexedDB** e **`localStorage`** do navegador da pessoa (com backup/restauração cifrada AES-256-GCM local e base demo `@acme.corp` carregável em 1 clique).
+- **Deploy no GitHub Pages:** O workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) já está pronto — basta habilitar **Settings → Pages → Source: GitHub Actions** no repositório (usa `VITE_BASE_PATH="/<repo>/"` automaticamente).
+- **Escopo:** Upload CSV/JSON, Dashboard, tabela com mascaramento, busca de senha local, políticas de conformidade, Briefing Executivo (PDF) e backup cifrado funcionam 100% no navegador. Integrações ativas de rede (AD/LDAPS, Entra ID, OIDC, Reset Remoto, n8n, Coletor e Webhooks) permanecem exclusivas da execução *self-hosted* (Opções 1–3).
+
 ### 🌱 Dados de Demonstração (Opcional)
 
 Após iniciar o servidor e concluir o cadastro inicial do administrador, você pode popular a base local com 50 credenciais fictícias (`@acme.corp`) para explorar o dashboard:
