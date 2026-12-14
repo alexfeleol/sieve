@@ -40,7 +40,7 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.10",
     "express": "^4.22.3",
     "ldapts": "^9.2.0",
     "lucide-react": "^0.546.0",
