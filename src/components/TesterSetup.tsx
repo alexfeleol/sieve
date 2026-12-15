@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ApiTesterConfig, ResetApiConfig, AuthProviderType, ResetProviderType } from '../types';
+import {
+  ApiTesterConfig,
+  ResetApiConfig,
+  AuthProviderType,
+  ResetProviderType,
+  DomainResetProfile,
+  HttpResetMethod,
+} from '../types';
 import { HeadersEditor, HeaderRow } from './HeadersEditor';
+import { DomainResetProfilesPanel } from './DomainResetProfilesPanel';
 import {
   Globe2, CheckCircle2, ShieldAlert, Cpu, Activity, KeyRound,
   Layers, RefreshCw, Clock, Copy, Check, AlertCircle, Loader2,
@@ -119,12 +127,14 @@ export default function TesterSetup({
   const [resetProviderType, setResetProviderType] = useState<ResetProviderType>('active_directory');
   const [ldapResetMode, setLdapResetMode] = useState<'pwdLastSet_zero' | 'userAccountControl_disable' | 'modify_password'>('pwdLastSet_zero');
   const [resetUrl, setResetUrl] = useState('');
-  const [resetMethod, setResetMethod] = useState<'GET' | 'POST'>('POST');
+  const [resetMethod, setResetMethod] = useState<HttpResetMethod>('POST');
   const [resetTemplate, setResetTemplate] = useState('{\n  "identity": "{{username}}",\n  "forcePasswordReset": true\n}');
   const [resetSuccessCondition, setResetSuccessCondition] = useState<'status_code' | 'contains_string' | 'json_property'>('status_code');
   const [resetSuccessValue, setResetSuccessValue] = useState('200');
   const [resetHeaders, setResetHeaders] = useState<HeaderRow[]>(() => DEFAULT_HEADERS.map((h) => ({ ...h })));
   const [resetEnabled, setResetEnabled] = useState(false);
+  const [domainProfiles, setDomainProfiles] = useState<DomainResetProfile[]>([]);
+  const [fallbackToDefaultOnNoDomainMatch, setFallbackToDefaultOnNoDomainMatch] = useState(true);
   const [resetSaveStatus, setResetSaveStatus] = useState('');
   const [isTestingResetConn, setIsTestingResetConn] = useState(false);
   const [resetTestResult, setResetTestResult] = useState<{
@@ -221,6 +231,8 @@ export default function TesterSetup({
       setResetSuccessValue(resetApiConfig.successValue || '200');
       setResetEnabled(Boolean(resetApiConfig.enabled));
       setResetHeaders(recordToHeaderRows(resetApiConfig.headers));
+      setDomainProfiles(Array.isArray(resetApiConfig.domainProfiles) ? resetApiConfig.domainProfiles : []);
+      setFallbackToDefaultOnNoDomainMatch(resetApiConfig.fallbackToDefaultOnNoDomainMatch !== false);
     }
   }, [resetApiConfig]);
 
@@ -503,6 +515,8 @@ export default function TesterSetup({
       successCondition: resetSuccessCondition,
       successValue: resetSuccessValue.trim(),
       enabled: resetEnabled,
+      domainProfiles,
+      fallbackToDefaultOnNoDomainMatch,
     };
 
     onUpdateResetApiConfig(newResetConfig);
@@ -1443,10 +1457,10 @@ export default function TesterSetup({
             </div>
             <h2 className="text-base font-extrabold text-white tracking-wide flex items-center gap-2.5">
               <KeyRound className="w-5 h-5 text-amber-500" />
-              2. Reset Forçado e Invalidação de Contas Comprometidas (AD / LDAP / IAM)
+              2. Reset Forçado e Invalidação de Contas Comprometidas (AD / LDAP / IAM / Sistemas Web)
             </h2>
             <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed font-sans">
-              Permite que os operadores de segurança acionem imediatamente a invalidação ou troca compulsória de senhas no Active Directory, diretório LDAP ou barramento IAM corporativo. Ao ser acionado na tabela de credenciais, a conta tem a senha desativada no diretório.
+              Permite que os operadores de segurança acionem imediatamente a invalidação ou troca compulsória de senhas no Active Directory, diretório LDAP, barramento IAM corporativo ou sistemas web com base própria (via perfis por domínio com API REST, SCIM 2.0 ou webhooks de orquestração).
             </p>
           </div>
 
@@ -1573,10 +1587,12 @@ export default function TesterSetup({
                     <label className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider block">Método HTTP</label>
                     <select
                       value={resetMethod}
-                      onChange={(e) => setResetMethod(e.target.value as 'GET' | 'POST')}
+                      onChange={(e) => setResetMethod(e.target.value as HttpResetMethod)}
                       className="w-full bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-300 focus:outline-none focus:border-amber-500 cursor-pointer"
                     >
                       <option value="POST">POST (Envio de Payload / Recomendado)</option>
+                      <option value="PUT">PUT (Atualização Completa / REST)</option>
+                      <option value="PATCH">PATCH (Atualização Parcial / SCIM 2.0)</option>
                       <option value="GET">GET (Consulta por Query String)</option>
                     </select>
                   </div>
@@ -1588,7 +1604,7 @@ export default function TesterSetup({
                       onChange={(e) => setResetSuccessCondition(e.target.value as 'status_code' | 'contains_string' | 'json_property')}
                       className="w-full bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-300 focus:outline-none focus:border-amber-500 cursor-pointer"
                     >
-                      <option value="status_code">Código HTTP do Servidor (ex: 200)</option>
+                      <option value="status_code">Código HTTP do Servidor (ex: 200 ou 200,202,204)</option>
                       <option value="contains_string">Resposta do corpo contém string</option>
                       <option value="json_property">Campo lógico do JSON (ex: success=true)</option>
                     </select>
@@ -1599,7 +1615,7 @@ export default function TesterSetup({
                   <label className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider block">Valor Esperado para Sucesso do Reset</label>
                   <input
                     type="text"
-                    placeholder="200"
+                    placeholder="200 ou 200,202,204 ou 2xx"
                     value={resetSuccessValue}
                     onChange={(e) => setResetSuccessValue(e.target.value)}
                     className="w-full bg-[#0A0A0B] border border-zinc-800 rounded-lg px-3.5 py-2 text-xs text-zinc-200 focus:outline-none focus:border-amber-500"
@@ -1615,7 +1631,7 @@ export default function TesterSetup({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider block">Template do Payload JSON (Reset)</label>
-                    <span className="text-[9px] text-zinc-500 font-sans">Tokens: {"{{username}}"}, {"{{email}}"}</span>
+                    <span className="text-[9px] text-zinc-500 font-sans">Tokens: {"{{username}}"}, {"{{email}}"}, {"{{domain}}"}, {"{{url}}"}, {"{{source}}"}</span>
                   </div>
                   <textarea
                     rows={3}
@@ -1627,6 +1643,16 @@ export default function TesterSetup({
                 </div>
               </div>
             )}
+
+            {/* Per-Domain Profiles for Standalone Web Systems (Non-SSO) */}
+            <DomainResetProfilesPanel
+              profiles={domainProfiles}
+              onChangeProfiles={setDomainProfiles}
+              fallbackToDefault={fallbackToDefaultOnNoDomainMatch}
+              onChangeFallbackToDefault={setFallbackToDefaultOnNoDomainMatch}
+              disabled={!resetEnabled}
+              sessionId={sessionId}
+            />
             </div>
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/60">

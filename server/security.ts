@@ -515,6 +515,12 @@ export function redactResetConfigSecrets(config: ResetApiConfig): ResetApiConfig
   return {
     ...config,
     headers: redactHeaderRecord(config.headers),
+    domainProfiles: Array.isArray(config.domainProfiles)
+      ? config.domainProfiles.map((profile) => ({
+          ...profile,
+          headers: redactHeaderRecord(profile.headers),
+        }))
+      : [],
   };
 }
 

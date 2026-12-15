@@ -141,6 +141,12 @@ export function sanitizeResetConfigForStorage(config: ResetApiConfig): ResetApiC
   return {
     ...config,
     headers: stripSensitiveHeaders(config.headers),
+    domainProfiles: Array.isArray(config.domainProfiles)
+      ? config.domainProfiles.map((profile) => ({
+          ...profile,
+          headers: stripSensitiveHeaders(profile.headers),
+        }))
+      : [],
   };
 }
 

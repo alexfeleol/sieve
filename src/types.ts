@@ -94,6 +94,27 @@ export interface ComplianceRule {
 
 export type AuthProviderType = 'active_directory' | 'ldap' | 'sso' | 'custom_api';
 export type ResetProviderType = 'active_directory' | 'ldap' | 'azure_ad' | 'custom_api';
+export type HttpResetMethod = 'GET' | 'POST' | 'PUT' | 'PATCH';
+export type ResetProfilePreset =
+  | 'custom_rest'
+  | 'forgot_password'
+  | 'scim_2'
+  | 'webhook_orchestrator';
+
+export interface DomainResetProfile {
+  id: string;
+  name: string;
+  enabled: boolean;
+  preset: ResetProfilePreset;
+  domainPatterns: string[];
+  url: string;
+  method: HttpResetMethod;
+  headers: Record<string, string>;
+  bodyTemplate: string;
+  successCondition: 'status_code' | 'contains_string' | 'json_property';
+  successValue: string;
+  notes?: string;
+}
 
 export interface ApiTesterConfig {
   enabled?: boolean;
@@ -139,12 +160,17 @@ export interface ResetApiConfig {
 
   // Custom API / Gateway HTTP REST
   url: string;
-  method: 'GET' | 'POST';
+  method: HttpResetMethod;
   headers: Record<string, string>;
   bodyTemplate: string;
   successCondition: 'status_code' | 'contains_string' | 'json_property';
-  successValue: string; // e.g. "200"
+  successValue: string; // e.g. "200" or "200,202,204"
   enabled: boolean;
+
+  // Per-domain reset profiles for standalone web apps without central SSO/AD
+  domainProfiles?: DomainResetProfile[];
+  // When true (default), credentials whose domain does not match any profile fall back to the default provider above
+  fallbackToDefaultOnNoDomainMatch?: boolean;
 }
 
 export interface WebhookConfig {

@@ -1,5 +1,12 @@
 import { Router, type Request, type Response } from 'express';
-import type { ApiTesterConfig, Credential, ResetApiConfig } from '../../src/types';
+import type {
+  ApiTesterConfig,
+  Credential,
+  DomainResetProfile,
+  HttpResetMethod,
+  ResetApiConfig,
+  ResetProfilePreset,
+} from '../../src/types';
 import {
   INITIAL_API_COLLECTOR_CONFIG,
   INITIAL_API_CONFIG,
@@ -8,6 +15,14 @@ import {
   INITIAL_WEBHOOK_CONFIG,
   cloneDefault,
 } from '../../src/lib/defaults';
+import {
+  HTTP_RESET_METHODS,
+  evaluateHttpResetSuccess,
+  extractHostnameFromCredentialUrl,
+  parseDomainPatternsInput,
+  renderSafeUrlTemplate,
+  resolveDomainResetProfile,
+} from '../../src/lib/resetProfiles';
 import {
   belongsToOrganization,
   preParseIrrelevantRules,
@@ -133,6 +148,93 @@ export function pickAllowedApiConfig(
   };
 }
 
+const VALID_RESET_PRESETS: readonly ResetProfilePreset[] = [
+  'custom_rest',
+  'forgot_password',
+  'scim_2',
+  'webhook_orchestrator',
+] as const;
+
+const MAX_DOMAIN_RESET_PROFILES = 100;
+const MAX_PATTERNS_PER_PROFILE = 30;
+
+function normalizeHttpResetMethod(raw: unknown, fallback: HttpResetMethod = 'POST'): HttpResetMethod {
+  const upper = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return (HTTP_RESET_METHODS as readonly string[]).includes(upper)
+    ? (upper as HttpResetMethod)
+    : fallback;
+}
+
+function sanitizeDomainResetProfile(
+  rawProfile: unknown,
+  existingById: Map<string, DomainResetProfile>,
+  index: number
+): DomainResetProfile | null {
+  if (!rawProfile || typeof rawProfile !== 'object') return null;
+  const incoming = rawProfile as Record<string, unknown>;
+
+  const rawId = typeof incoming.id === 'string' ? incoming.id.trim() : '';
+  const safeId = rawId
+    ? rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+    : `profile_${Date.now()}_${index}`;
+  const id = safeId || `profile_${Date.now()}_${index}`;
+
+  const existing = existingById.get(id);
+  const name = String(incoming.name ?? existing?.name ?? `Sistema Web ${index + 1}`)
+    .trim()
+    .slice(0, 120);
+
+  const rawPreset = typeof incoming.preset === 'string' ? incoming.preset.trim() : '';
+  const preset: ResetProfilePreset = (VALID_RESET_PRESETS as readonly string[]).includes(rawPreset)
+    ? (rawPreset as ResetProfilePreset)
+    : existing?.preset || 'custom_rest';
+
+  const domainPatterns = parseDomainPatternsInput(
+    Array.isArray(incoming.domainPatterns)
+      ? incoming.domainPatterns.map((p) => String(p))
+      : typeof incoming.domainPatterns === 'string'
+        ? incoming.domainPatterns
+        : existing?.domainPatterns || []
+  ).slice(0, MAX_PATTERNS_PER_PROFILE);
+
+  const url = String(incoming.url ?? existing?.url ?? '').trim().slice(0, 2000);
+  const method = normalizeHttpResetMethod(incoming.method, existing?.method || 'POST');
+  const headers = mergePreservingMaskedHeaders(
+    incoming.headers as Record<string, string> | undefined,
+    existing?.headers
+  );
+  const bodyTemplate = String(incoming.bodyTemplate ?? existing?.bodyTemplate ?? '').slice(0, 16000);
+  const successCondition =
+    incoming.successCondition === 'contains_string' ||
+    incoming.successCondition === 'json_property' ||
+    incoming.successCondition === 'status_code'
+      ? incoming.successCondition
+      : existing?.successCondition || 'status_code';
+  const successValue = String(incoming.successValue ?? existing?.successValue ?? '200,202,204')
+    .trim()
+    .slice(0, 250);
+  const enabled = incoming.enabled !== undefined ? Boolean(incoming.enabled) : existing?.enabled ?? true;
+  const notes =
+    incoming.notes !== undefined
+      ? String(incoming.notes).trim().slice(0, 500)
+      : existing?.notes;
+
+  return {
+    id,
+    name: name || `Sistema Web ${index + 1}`,
+    enabled,
+    preset,
+    domainPatterns,
+    url,
+    method,
+    headers,
+    bodyTemplate,
+    successCondition,
+    successValue: successValue || '200',
+    ...(notes ? { notes } : {}),
+  };
+}
+
 export function pickAllowedResetConfig(
   incoming: Record<string, unknown>,
   current: ResetApiConfig
@@ -143,6 +245,26 @@ export function pickAllowedResetConfig(
     (validProviders as readonly string[]).includes(incoming.providerType)
       ? (incoming.providerType as ResetApiConfig['providerType'])
       : current.providerType;
+
+  const existingProfiles = Array.isArray(current.domainProfiles) ? current.domainProfiles : [];
+  const existingById = new Map<string, DomainResetProfile>();
+  for (const p of existingProfiles) {
+    if (p && p.id) existingById.set(p.id, p);
+  }
+
+  let domainProfiles: DomainResetProfile[] = existingProfiles;
+  if (Array.isArray(incoming.domainProfiles)) {
+    const seenIds = new Set<string>();
+    const sanitized: DomainResetProfile[] = [];
+    for (let i = 0; i < Math.min(incoming.domainProfiles.length, MAX_DOMAIN_RESET_PROFILES); i++) {
+      const profile = sanitizeDomainResetProfile(incoming.domainProfiles[i], existingById, i);
+      if (profile && !seenIds.has(profile.id)) {
+        seenIds.add(profile.id);
+        sanitized.push(profile);
+      }
+    }
+    domainProfiles = sanitized;
+  }
 
   return {
     providerType,
@@ -159,7 +281,7 @@ export function pickAllowedResetConfig(
         ? incoming.azureResetMode
         : current.azureResetMode,
     url: incoming.url !== undefined ? String(incoming.url) : current.url || '',
-    method: incoming.method === 'GET' ? 'GET' : 'POST',
+    method: normalizeHttpResetMethod(incoming.method, current.method || 'POST'),
     headers: mergePreservingMaskedHeaders(
       incoming.headers as Record<string, string> | undefined,
       current.headers
@@ -175,6 +297,11 @@ export function pickAllowedResetConfig(
     successValue:
       incoming.successValue !== undefined ? String(incoming.successValue) : current.successValue || '200',
     enabled: incoming.enabled !== undefined ? Boolean(incoming.enabled) : current.enabled ?? false,
+    domainProfiles,
+    fallbackToDefaultOnNoDomainMatch:
+      incoming.fallbackToDefaultOnNoDomainMatch !== undefined
+        ? Boolean(incoming.fallbackToDefaultOnNoDomainMatch)
+        : current.fallbackToDefaultOnNoDomainMatch ?? true,
   };
 }
 
@@ -258,18 +385,87 @@ router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const baseApi = db.apiConfig || cloneDefault(INITIAL_API_CONFIG);
-    const mergedReset = pickAllowedResetConfig(
-      (req.body || {}) as Record<string, unknown>,
-      db.resetApiConfig || cloneDefault(INITIAL_RESET_API_CONFIG)
-    );
+    const currentReset = db.resetApiConfig || cloneDefault(INITIAL_RESET_API_CONFIG);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const allowPrivate = Boolean(baseApi.allowInternalNetwork) && isServerPrivateNetworkAllowed();
+
+    // Allow testing a specific DomainResetProfile directly (inline draft or saved by ID)
+    if (body.testProfile && typeof body.testProfile === 'object') {
+      const existingById = new Map<string, DomainResetProfile>();
+      for (const p of currentReset.domainProfiles || []) {
+        if (p && p.id) existingById.set(p.id, p);
+      }
+      const profile = sanitizeDomainResetProfile(body.testProfile, existingById, 0);
+      if (!profile || !profile.url) {
+        return res.json({
+          success: false,
+          provider: 'Perfil de Sistema Web',
+          latencyMs: 0,
+          message: 'URL do endpoint de reset do perfil não informada.',
+        });
+      }
+
+      const rendered = renderSafeUrlTemplate(profile.url, {
+        username: 'sieve_connectivity_probe',
+        email: 'probe@empresa.example',
+        domain: profile.domainPatterns[0]?.replace(/^\*\./, '') || 'sistema.example',
+        url: 'https://sistema.example/login',
+        source: 'sieve_probe',
+        credentialId: 'probe_0',
+      });
+      if (rendered.error) {
+        return res.json({
+          success: false,
+          provider: `Perfil: ${profile.name}`,
+          latencyMs: 0,
+          message: rendered.error,
+        });
+      }
+
+      const result = await testConnectionLive({
+        ...baseApi,
+        providerType: 'custom_api',
+        url: rendered.url,
+        method: 'POST',
+        headers: profile.headers,
+        allowInternalNetwork: allowPrivate,
+      });
+      return res.json({
+        ...result,
+        provider: `Perfil Web: ${profile.name}`,
+      });
+    }
+
+    const mergedReset = pickAllowedResetConfig(body, currentReset);
+    let targetUrl = mergedReset.url || baseApi.url;
+    if (mergedReset.providerType === 'custom_api' && targetUrl && targetUrl.includes('{{')) {
+      const rendered = renderSafeUrlTemplate(targetUrl, {
+        username: 'sieve_connectivity_probe',
+        email: 'probe@empresa.example',
+        domain: 'sistema.example',
+        url: 'https://sistema.example/login',
+        source: 'sieve_probe',
+        credentialId: 'probe_0',
+      });
+      if (rendered.error) {
+        return res.json({
+          success: false,
+          provider: 'API de Reset IAM',
+          latencyMs: 0,
+          message: rendered.error,
+        });
+      }
+      targetUrl = rendered.url;
+    }
+
     const effectiveConfig: Partial<ApiTesterConfig> = {
       ...baseApi,
-      url: mergedReset.url || baseApi.url,
-      method: mergedReset.method,
+      url: targetUrl,
+      method: mergedReset.method === 'GET' ? 'GET' : 'POST',
       headers: mergedReset.headers,
       providerType:
         mergedReset.providerType === 'azure_ad' ? 'active_directory' : mergedReset.providerType || baseApi.providerType,
-      allowInternalNetwork: Boolean(baseApi.allowInternalNetwork) && isServerPrivateNetworkAllowed(),
+      allowInternalNetwork: allowPrivate,
     };
     const result = await testConnectionLive(effectiveConfig);
     res.json(result);
@@ -1016,8 +1212,107 @@ router.post('/api/tester/run', requireAuth, async (req: AuthenticatedRequest, re
   res.json({ success: true, processed, validsCount });
 });
 
+interface HttpResetTarget {
+  label: string;
+  url: string;
+  method: HttpResetMethod;
+  headers: Record<string, string>;
+  bodyTemplate: string;
+  successCondition: 'status_code' | 'contains_string' | 'json_property';
+  successValue: string;
+}
+
+async function executeHttpResetCall(
+  targetConfig: HttpResetTarget,
+  cred: {
+    id: string;
+    username: string;
+    email: string;
+    url: string;
+    source: string;
+  },
+  allowPrivate: boolean
+): Promise<{ success: boolean; message: string }> {
+  const domain = extractHostnameFromCredentialUrl(cred.url);
+  const templateValues: Record<string, string> = {
+    username: cred.username,
+    email: cred.email,
+    url: cred.url,
+    domain,
+    source: cred.source,
+    credentialId: cred.id,
+    requestedAt: new Date().toISOString(),
+  };
+
+  const renderedUrl = renderSafeUrlTemplate(targetConfig.url, templateValues);
+  if (renderedUrl.error || !renderedUrl.url) {
+    return {
+      success: false,
+      message: `[${targetConfig.label}] ${renderedUrl.error || 'URL de endpoint inválida.'}`,
+    };
+  }
+
+  const urlCheck = await isSafeUrl(renderedUrl.url, allowPrivate);
+  if (!urlCheck.safe) {
+    return {
+      success: false,
+      message: `[${targetConfig.label}] SSRF Prevention: URL de Reset de Senha insegura: ${urlCheck.error}`,
+    };
+  }
+
+  try {
+    const formattedHeaders: Record<string, string> = { ...targetConfig.headers };
+    const contentType = Object.entries(formattedHeaders)
+      .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
+      ?.toLowerCase();
+    const isJson = !contentType || contentType.includes('json');
+
+    const method = targetConfig.method || 'POST';
+    const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+    const bodyToSend = hasBody
+      ? renderSafeBodyTemplate(targetConfig.bodyTemplate || '', templateValues, isJson)
+      : undefined;
+
+    const resetResponse = await safeFetch(
+      renderedUrl.url,
+      {
+        method,
+        headers: formattedHeaders,
+        body: bodyToSend,
+      },
+      { allowPrivate, timeoutMs: 8000 }
+    );
+
+    const responseText = await resetResponse.text();
+    const isSuccess = evaluateHttpResetSuccess(
+      resetResponse.status,
+      responseText,
+      targetConfig.successCondition,
+      targetConfig.successValue
+    );
+
+    if (isSuccess) {
+      return {
+        success: true,
+        message: `[${targetConfig.label}] Reset de Senha EFETUADO (${method} HTTP ${resetResponse.status}):\n${responseText.substring(0, 1000)}`,
+      };
+    }
+
+    return {
+      success: false,
+      message: `[${targetConfig.label}] Reset de Senha RECUSADO (${method} HTTP ${resetResponse.status}):\n${responseText.substring(0, 1000)}`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      success: false,
+      message: `[${targetConfig.label}] Erro na chamada de Reset de Senha: ${msg}`,
+    };
+  }
+}
+
 router.post('/api/tester/run-reset', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-  const { ids } = (req.body || {}) as { ids?: unknown };
+  const { ids, profileId } = (req.body || {}) as { ids?: unknown; profileId?: unknown };
   if (!Array.isArray(ids)) {
     return res.status(400).json({ error: 'Nenhum id selecionado para reset' });
   }
@@ -1035,9 +1330,23 @@ router.post('/api/tester/run-reset', requireAuth, requireAdmin, async (req: Auth
     });
   }
   const apiConfig = db.apiConfig || cloneDefault(INITIAL_API_CONFIG);
+  const allowPrivate = Boolean(apiConfig.allowInternalNetwork) && isServerPrivateNetworkAllowed();
+  const domainProfiles = Array.isArray(resetConfig.domainProfiles) ? resetConfig.domainProfiles : [];
+  const fallbackToDefault = resetConfig.fallbackToDefaultOnNoDomainMatch !== false;
+
+  let explicitProfile: DomainResetProfile | undefined;
+  if (typeof profileId === 'string' && profileId.trim()) {
+    explicitProfile = domainProfiles.find((p) => p.id === profileId.trim() && p.enabled);
+    if (!explicitProfile) {
+      return res.status(400).json({
+        error: 'O perfil de sistema web selecionado não foi encontrado ou está desativado.',
+      });
+    }
+  }
 
   let processed = 0;
   let successCount = 0;
+  let routedByProfileCount = 0;
   const touchedIds = new Set<string>();
   const limit = pLimit(50);
 
@@ -1046,96 +1355,25 @@ router.post('/api/tester/run-reset', requireAuth, requireAdmin, async (req: Auth
       .map((id) => findCredentialById(db, id))
       .filter((c): c is Credential => Boolean(c) && isOwnedByUser(c, currentEmail, currentUserId))
       .map((c) => sanitizeCredentialForResponse(c));
-    return { success: true, processed, successCount, credentials: affected };
+    return { success: true, processed, successCount, routedByProfileCount, credentials: affected };
   };
 
   const resetProvider =
     resetConfig.providerType || (resetConfig.ldapResetMode ? 'active_directory' : 'custom_api');
 
-  // 1. Legacy simulation mode (used by automated tests)
-  if (resetConfig.url === 'MOCK_PASSWORD_RESET_API') {
-    for (const rawId of ids) {
-      if (typeof rawId !== 'string') continue;
-      const cred = findCredentialById(db, rawId);
-      if (!cred || !isOwnedByUser(cred, currentEmail, currentUserId)) continue;
-
-      cred.isReset = true;
-      cred.resetAt = new Date().toISOString();
-      cred.testStatus = 'invalid';
-      cred.testedAt = new Date().toISOString();
-      cred.testResponse = JSON.stringify({
-        status: 'success',
-        reset: true,
-        message: 'Senha resetada no modo de teste automatizado. Credencial inativada.',
-      });
-      touchedIds.add(cred.id);
-      processed++;
-      successCount++;
-    }
-    saveDb(db);
-    return res.json(buildSanitizedResetResponse());
-  }
-
-  // 2. Real LDAP / Active Directory Reset
-  if (resetProvider === 'ldap' || resetProvider === 'active_directory') {
-    const mergedLdapConfig = {
-      ldapUrl: resetConfig.url?.startsWith('ldap') ? resetConfig.url : apiConfig.ldapUrl,
-      ldapBaseDn: apiConfig.ldapBaseDn,
-      ldapBindDn: apiConfig.ldapBindDn,
-      ldapBindPassword: apiConfig.ldapBindPassword,
-      ldapUserFilter: apiConfig.ldapUserFilter,
-      ldapResetMode: resetConfig.ldapResetMode || 'pwdLastSet_zero',
-      ldapTlsRejectUnauthorized: apiConfig.ldapTlsRejectUnauthorized,
-      allowInternalNetwork: apiConfig.allowInternalNetwork,
-    };
-
-    if (mergedLdapConfig.ldapUrl && mergedLdapConfig.ldapBindDn) {
-      await Promise.all(
-        ids.map((rawId) =>
-          limit(async () => {
-            if (typeof rawId !== 'string') return;
-            const cred = findCredentialById(db, rawId);
-            if (!cred || !isOwnedByUser(cred, currentEmail, currentUserId)) return;
-
-            const snapUsername = cred.username || '';
-            const snapEmail = cred.email || '';
-            processed++;
-            touchedIds.add(cred.id);
-
-            const resetResult = await resetLdapCredential(mergedLdapConfig, snapUsername, snapEmail);
-            const target = findCredentialById(db, rawId);
-            if (!target) return;
-
-            if (resetResult.success) {
-              target.isReset = true;
-              target.resetAt = new Date().toISOString();
-              target.testStatus = 'invalid';
-              target.testedAt = new Date().toISOString();
-              target.testResponse = resetResult.message;
-              successCount++;
-            } else {
-              target.testResponse = resetResult.message;
-            }
-          })
-        )
-      );
-
-      saveDb(db);
-      return res.json(buildSanitizedResetResponse());
-    }
-  }
-
-  // 3. Real HTTP / IAM Reset Endpoint
-  const allowPrivate = Boolean(apiConfig.allowInternalNetwork) && isServerPrivateNetworkAllowed();
-  let urlSafe = true;
-  let ssrfError = '';
-  if (resetConfig.url) {
-    const urlCheck = await isSafeUrl(resetConfig.url, allowPrivate);
-    if (!urlCheck.safe) {
-      urlSafe = false;
-      ssrfError = `SSRF Prevention: URL de Reset de Senha insegura: ${urlCheck.error}`;
-    }
-  }
+  const mergedLdapConfig = {
+    ldapUrl: resetConfig.url?.startsWith('ldap') ? resetConfig.url : apiConfig.ldapUrl,
+    ldapBaseDn: apiConfig.ldapBaseDn,
+    ldapBindDn: apiConfig.ldapBindDn,
+    ldapBindPassword: apiConfig.ldapBindPassword,
+    ldapUserFilter: apiConfig.ldapUserFilter,
+    ldapResetMode: resetConfig.ldapResetMode || 'pwdLastSet_zero',
+    ldapTlsRejectUnauthorized: apiConfig.ldapTlsRejectUnauthorized,
+    allowInternalNetwork: apiConfig.allowInternalNetwork,
+  };
+  const canUseLdapDefault =
+    (resetProvider === 'ldap' || resetProvider === 'active_directory') &&
+    Boolean(mergedLdapConfig.ldapUrl && mergedLdapConfig.ldapBindDn);
 
   await Promise.all(
     ids.map((rawId) =>
@@ -1144,92 +1382,135 @@ router.post('/api/tester/run-reset', requireAuth, requireAdmin, async (req: Auth
         const cred = findCredentialById(db, rawId);
         if (!cred || !isOwnedByUser(cred, currentEmail, currentUserId)) return;
 
-        const snapUsername = cred.username || '';
-        const snapEmail = cred.email || '';
-        const snapUrl = cred.url || '';
-        const snapSource = cred.source || '';
+        const snapCred = {
+          id: cred.id,
+          username: cred.username || '',
+          email: cred.email || '',
+          url: cred.url || '',
+          source: cred.source || '',
+        };
         processed++;
         touchedIds.add(cred.id);
 
-        if (!resetConfig.url) {
-          cred.testResponse = 'Nenhum endpoint de reset de senha (AD/LDAP ou API IAM) foi configurado.';
-          return;
-        }
-        if (!urlSafe) {
-          cred.testResponse = ssrfError;
-          return;
-        }
-
-        try {
-          const formattedHeaders: Record<string, string> = { ...resetConfig.headers };
-          const contentType = Object.entries(formattedHeaders)
-            .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
-            ?.toLowerCase();
-          const isJson = !contentType || contentType.includes('json');
-
-          const bodyToSend = renderSafeBodyTemplate(
-            resetConfig.bodyTemplate || '',
-            {
-              username: snapUsername,
-              email: snapEmail,
-              url: snapUrl,
-              source: snapSource,
-            },
-            isJson
-          );
-
-          const resetResponse = await safeFetch(
-            resetConfig.url,
-            {
-              method: resetConfig.method || 'POST',
-              headers: formattedHeaders,
-              body: (resetConfig.method || 'POST') === 'POST' ? bodyToSend : undefined,
-            },
-            { allowPrivate, timeoutMs: 6000 }
-          );
-
-          const responseText = await resetResponse.text();
-          let isSuccess = false;
-
-          if (resetConfig.successCondition === 'status_code') {
-            isSuccess = String(resetResponse.status) === (resetConfig.successValue || '200').trim();
-          } else if (resetConfig.successCondition === 'contains_string') {
-            isSuccess = responseText.includes(resetConfig.successValue.trim());
-          } else if (resetConfig.successCondition === 'json_property') {
-            try {
-              const parsed = JSON.parse(responseText) as Record<string, unknown>;
-              const parts = resetConfig.successValue.split('=');
-              if (parts.length === 2) {
-                const prop = parts[0].trim();
-                const val = parts[1].trim();
-                isSuccess = Object.prototype.hasOwnProperty.call(parsed, prop) && String(parsed[prop]) === val;
-              } else {
-                const prop = resetConfig.successValue.trim();
-                isSuccess = Object.prototype.hasOwnProperty.call(parsed, prop) && Boolean(parsed[prop]);
-              }
-            } catch {
-              isSuccess = false;
+        // 1. Check explicit profile override or automatic per-domain profile routing
+        const matched = explicitProfile
+          ? {
+              profile: explicitProfile,
+              matchedPattern: explicitProfile.domainPatterns[0] || 'manual',
+              hostname: extractHostnameFromCredentialUrl(snapCred.url),
             }
-          }
+          : resolveDomainResetProfile(snapCred.url, domainProfiles);
 
+        if (matched) {
+          routedByProfileCount++;
+          const outcome = await executeHttpResetCall(
+            {
+              label: `Perfil Web: ${matched.profile.name} (${matched.matchedPattern})`,
+              url: matched.profile.url,
+              method: matched.profile.method,
+              headers: matched.profile.headers,
+              bodyTemplate: matched.profile.bodyTemplate,
+              successCondition: matched.profile.successCondition,
+              successValue: matched.profile.successValue,
+            },
+            snapCred,
+            allowPrivate
+          );
           const target = findCredentialById(db, rawId);
           if (!target) return;
-
-          if (isSuccess) {
+          if (outcome.success) {
             target.isReset = true;
             target.resetAt = new Date().toISOString();
             target.testStatus = 'invalid';
             target.testedAt = new Date().toISOString();
-            target.testResponse = `Reset de Senha EFETUADO (HTTP ${resetResponse.status}):\n${responseText.substring(0, 1000)}`;
+            target.testResponse = outcome.message;
             successCount++;
           } else {
-            target.testResponse = `Reset de Senha RECUSADO (HTTP ${resetResponse.status}):\n${responseText.substring(0, 1000)}`;
+            target.testResponse = outcome.message;
           }
-        } catch (err: unknown) {
+          return;
+        }
+
+        // 2. If domain routing did not match and fallback to default provider is disabled, fail closed clearly
+        if (!fallbackToDefault) {
           const target = findCredentialById(db, rawId);
           if (!target) return;
-          const msg = err instanceof Error ? err.message : String(err);
-          target.testResponse = `Erro na chamada de Reset de Senha: ${msg}`;
+          const detectedHost = extractHostnameFromCredentialUrl(snapCred.url);
+          target.testResponse = detectedHost
+            ? `Nenhum perfil de sistema web cadastrado corresponde ao domínio "${detectedHost}" e o fallback para o provedor padrão está desativado.`
+            : 'Credencial sem domínio web identificável na URL e o fallback para o provedor padrão está desativado.';
+          return;
+        }
+
+        // 3. Legacy simulation mode (used by automated tests)
+        if (resetConfig.url === 'MOCK_PASSWORD_RESET_API') {
+          const target = findCredentialById(db, rawId);
+          if (!target) return;
+          target.isReset = true;
+          target.resetAt = new Date().toISOString();
+          target.testStatus = 'invalid';
+          target.testedAt = new Date().toISOString();
+          target.testResponse = JSON.stringify({
+            status: 'success',
+            reset: true,
+            message: 'Senha resetada no modo de teste automatizado. Credencial inativada.',
+          });
+          successCount++;
+          return;
+        }
+
+        // 4. Default LDAP / Active Directory Reset
+        if (canUseLdapDefault) {
+          const resetResult = await resetLdapCredential(mergedLdapConfig, snapCred.username, snapCred.email);
+          const target = findCredentialById(db, rawId);
+          if (!target) return;
+
+          if (resetResult.success) {
+            target.isReset = true;
+            target.resetAt = new Date().toISOString();
+            target.testStatus = 'invalid';
+            target.testedAt = new Date().toISOString();
+            target.testResponse = resetResult.message;
+            successCount++;
+          } else {
+            target.testResponse = resetResult.message;
+          }
+          return;
+        }
+
+        // 5. Default HTTP / IAM Reset Endpoint
+        if (!resetConfig.url) {
+          const target = findCredentialById(db, rawId);
+          if (!target) return;
+          target.testResponse =
+            'Nenhum endpoint de reset de senha (Perfil Web por Domínio, AD/LDAP ou API IAM) foi configurado.';
+          return;
+        }
+
+        const outcome = await executeHttpResetCall(
+          {
+            label: 'Provedor Padrão (API IAM)',
+            url: resetConfig.url,
+            method: resetConfig.method || 'POST',
+            headers: resetConfig.headers || {},
+            bodyTemplate: resetConfig.bodyTemplate || '',
+            successCondition: resetConfig.successCondition || 'status_code',
+            successValue: resetConfig.successValue || '200',
+          },
+          snapCred,
+          allowPrivate
+        );
+        const target = findCredentialById(db, rawId);
+        if (!target) return;
+        if (outcome.success) {
+          target.isReset = true;
+          target.resetAt = new Date().toISOString();
+          target.testStatus = 'invalid';
+          target.testedAt = new Date().toISOString();
+          target.testResponse = outcome.message;
+          successCount++;
+        } else {
+          target.testResponse = outcome.message;
         }
       })
     )

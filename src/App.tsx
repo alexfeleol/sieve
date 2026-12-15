@@ -1188,6 +1188,12 @@ export default function App() {
           type: 'error',
           message: err?.error || `Falha ao salvar configuração de reset no servidor (HTTP ${res.status}).`,
         });
+      } else {
+        const data = await res.json().catch(() => null);
+        if (data?.resetApiConfig) {
+          setResetApiConfig(data.resetApiConfig);
+          saveOfflineResetApiConfig(data.resetApiConfig);
+        }
       }
     } catch {
       setActionNotice({ type: 'warning', message: 'Configuração de reset salva localmente; servidor indisponível.' });
@@ -1199,7 +1205,7 @@ export default function App() {
     if (staticMode) {
       setActionNotice({
         type: 'warning',
-        message: 'Reset remoto de senha em diretórios corporativos requer a versão self-hosted do Sieve (Node.js ou Docker).',
+        message: 'Reset remoto de senha em diretórios corporativos ou sistemas web requer a versão self-hosted do Sieve (Node.js ou Docker).',
       });
       return;
     }
@@ -1222,7 +1228,25 @@ export default function App() {
         });
         return;
       }
+      const resultData = await res.json().catch(() => null);
       await loadApplicationState();
+      if (resultData && typeof resultData.processed === 'number') {
+        const okCount = Number(resultData.successCount || 0);
+        const total = Number(resultData.processed || 0);
+        const routed = Number(resultData.routedByProfileCount || 0);
+        const routeHint = routed > 0 ? ` (${routed} roteada(s) via perfil web por domínio)` : '';
+        if (okCount === 0 && total > 0) {
+          setActionNotice({
+            type: 'warning',
+            message: `Reset processado para ${total} conta(s)${routeHint}, mas nenhuma foi confirmada como redefinida. Abra os detalhes da credencial para ver o retorno do endpoint.`,
+          });
+        } else if (okCount < total) {
+          setActionNotice({
+            type: 'warning',
+            message: `Reset concluído parcialmente: ${okCount} de ${total} conta(s) redefinida(s)${routeHint}. Consulte os detalhes das contas pendentes.`,
+          });
+        }
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       // Never fabricate isReset: true locally when backend reset failed

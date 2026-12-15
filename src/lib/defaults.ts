@@ -129,6 +129,8 @@ export const INITIAL_RESET_API_CONFIG: ResetApiConfig = {
   successCondition: 'status_code',
   successValue: '200',
   enabled: false,
+  domainProfiles: [],
+  fallbackToDefaultOnNoDomainMatch: true,
 };
 
 export const INITIAL_N8N_CONFIG: N8nConfig = {

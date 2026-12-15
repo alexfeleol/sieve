@@ -1,16 +1,46 @@
 # AI_LOG.md — Registro de Handoff (AI Studio ↔ Antigravity)
 
 ## Estado Atual
-- **Última atualização:** 2026-12-14 (Antigravity)
-- **Versão atual:** `v1.0.58` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
+- **Última atualização:** 2026-12-15 (AI Studio)
+- **Versão atual:** `v1.0.59` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
 - **Branch atual:** `main`
-- **Resumo do momento:** Entregues as melhorias de escalabilidade de curto prazo (suporte até ~150k–200k credenciais): paginação server-side em `/api/credentials?page=&limit=2000` no `App.tsx`/`CredentialsTable.tsx`, restauração chunked de backups acima de 5.000 registros (`/api/database/restore/init`, `/chunk`, `/commit`) contornando o teto de 50 MB do body parser, e cálculo assíncrono de `calculateDashboardStats` via Web Worker (`src/workers/statsWorker.ts`) no Modo Navegador Local. Também corrigida a race condition de restauração em IndexedDB no modo estático e inicializado o protocolo de handoff (`AGENTS.md` + `AI_LOG.md`).
-- **Próximo passo imediato:** Para escalar além de ~250k–500k credenciais (médio prazo), avaliar migração da persistência self-hosted de `data/sieve_db.json` para SQLite com índices em `email`, `username`, `source`, `complianceStatus` e `ownerEmail`.
-- **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`) aprovados (39 suites / 346 testes).
+- **Resumo do momento:** Evoluído o mecanismo **"2. Reset Forçado e Invalidação de Contas Comprometidas"** para suportar **sistemas web com base própria (sem SSO/AD)** através de **Perfis por Domínio (`domainProfiles`)** com roteamento automático pelo domínio da URL da credencial, suporte completo a métodos HTTP `GET`/`POST`/`PUT`/`PATCH`, presets prontos (**API Administrativa REST**, **Fluxo "Esqueci Minha Senha"**, **SCIM 2.0**, **Webhook / n8n / SOAR / ITSM**), interpolação segura de URL/body com proteção contra alteração de origem/path traversal, teste de conectividade individual por perfil e simulador local de roteamento na UI (temas Light e Dark). Totalmente retrocompatível com AD/LDAP/IAM padrão e sem impacto no Modo Navegador Local (`VITE_STATIC_MODE=true`).
+- **Próximo passo imediato:** Avaliar evolução dos demais módulos de integração ou inclusão opcional de fluxo assistido/manual (status intermediário "Reset Solicitado") caso o usuário deseje rastrear sistemas sem API/automação; e, no médio prazo, migração opcional de `data/sieve_db.json` para SQLite se a base ultrapassar ~250k credenciais.
+- **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`) aprovados (40 suites / 354 testes).
 
 ---
 
 ## Histórico de Sessões
+
+### 2026-12-15 — AI Studio — Perfis de Reset por Domínio para Sistemas Web (Sem SSO/AD) + HTTP POST/PUT/PATCH
+- **Objetivo:** Permitir que operadores resetem credenciais vazadas de sistemas web com base própria (sem SSO com AD/LDAP) diretamente pelo mecanismo de Reset Forçado da Seção 2, mantendo o projeto 100% open-source, self-hosted e compatível com o Modo Navegador Local.
+- **Versão:** Incrementada (`v1.0.58` → `v1.0.59` em `package.json` e `package-lock.json`; refletida automaticamente via `__APP_VERSION__`).
+- **Mudanças:**
+  - **Modelo e utilitários compartilhados (`src/types.ts`, `src/lib/defaults.ts`, `src/lib/resetProfiles.ts`):** Adicionados `DomainResetProfile`, `HttpResetMethod` (`GET`/`POST`/`PUT`/`PATCH`), `ResetProfilePreset`, `domainProfiles` e `fallbackToDefaultOnNoDomainMatch` em `ResetApiConfig`. Criado `src/lib/resetProfiles.ts` com 4 presets genéricos (`custom_rest`, `forgot_password`, `scim_2`, `webhook_orchestrator`), matcher de domínios exatos e wildcards (`*.dominio.tld`) sem regex suscetível a ReDoS (exato vence wildcard; sufixo mais específico vence), `renderSafeUrlTemplate` com invariância de origem e bloqueio de path traversal, e `evaluateHttpResetSuccess` com suporte a múltiplos códigos HTTP (`200,202,204`, `2xx`) e caminhos JSON aninhados.
+  - **Backend de roteamento, teste por perfil e mascaramento (`server/routes/integrations.ts`, `server/security.ts`, `src/lib/offlineStorage.ts`):** `pickAllowedResetConfig` sanitiza até 100 perfis e preserva headers sensíveis mascarados por `id`; `redactResetConfigSecrets` e `sanitizeResetConfigForStorage` protegem tokens dentro de `domainProfiles`; `POST /api/tester/test-reset-connection` agora aceita `testProfile` para diagnóstico individual; `POST /api/tester/run-reset` roteia cada credencial pelo domínio da URL para o perfil correspondente (ou `profileId` explícito), respeita `fallbackToDefaultOnNoDomainMatch` em modo fail-closed e executa `GET`/`POST`/`PUT`/`PATCH` com validação SSRF (`isSafeUrl` + `safeFetch`).
+  - **UI de Perfis por Domínio (`src/components/DomainResetProfilesPanel.tsx`, `src/components/TesterSetup.tsx`, `src/components/HeadersEditor.tsx`, `src/App.tsx`):** Criado painel modular na Seção 2 com adição rápida via presets, edição/expansão por perfil, teste de conectividade individual, controle de política de fallback, simulador local de roteamento por URL e conformidade completa com os temas Light e Dark (`docs/THEME_SPEC.md`). `App.tsx` sincroniza o `resetApiConfig` mascarado retornado pelo servidor e exibe resumo de roteamento parcial/sem confirmação após `run-reset`.
+  - **Testes automatizados (`src/lib/resetProfiles.test.ts`):** Adicionada suíte cobrindo parsing/matching de domínios, invariância de origem e bloqueio de path traversal em URLs, avaliação de sucesso HTTP/JSON, mascaramento/preservação de segredos e E2E real com servidor HTTP local testando `PATCH` por perfil, `testProfile` e `fallbackToDefaultOnNoDomainMatch=false`.
+- **Arquivos modificados:**
+  - `AI_LOG.md`
+  - `package.json`
+  - `package-lock.json`
+  - `server/routes/integrations.ts`
+  - `server/security.ts`
+  - `src/App.tsx`
+  - `src/components/DomainResetProfilesPanel.tsx` (criado)
+  - `src/components/HeadersEditor.tsx`
+  - `src/components/TesterSetup.tsx`
+  - `src/lib/defaults.ts`
+  - `src/lib/offlineStorage.ts`
+  - `src/lib/resetProfiles.ts` (criado)
+  - `src/lib/resetProfiles.test.ts` (criado)
+  - `src/types.ts`
+- **Decisões / Segurança / Notas:**
+  - A `credential.url` vinda do vazamento é usada **somente** para extrair o hostname de roteamento, nunca como destino HTTP direto. Apenas endpoints previamente cadastrados pelo admin nos perfis são acionados, sempre validados por `isSafeUrl` + `safeFetch`.
+  - `domainProfiles` começa vazio (`[]`) e usa apenas exemplos fictícios nos presets, mantendo o repositório open-source limpo e sem dependência da versão hospedada.
+  - O modo estático (`VITE_STATIC_MODE=true`) segue com zero chamadas `/api/*`.
+- **Validação:** `npm run lint` (0 erros), `npm run typecheck` (OK), `npm test` (40 suites / 354 testes aprovados), `npm run build` (OK) e `npm run build:static` (OK).
+- **Próximos passos:** Continuar a evolução das demais integrações ou adicionar fluxo assistido/manual para sistemas sem API, conforme prioridade do usuário.
 
 ### 2026-12-14 — Antigravity — Escala curto prazo (paginação server-side, chunked restore e Web Worker) + fixes modo estático
 - **Objetivo:** Atacar os gargalos de escala identificados no teste de carga (paginação server-side, restauração de backups > 50 MB e stats em Web Worker no modo estático), corrigir falhas silenciosas da auditoria anterior e configurar o handoff (`AGENTS.md` / `AI_LOG.md`).
