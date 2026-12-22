@@ -2,15 +2,38 @@
 
 ## Estado Atual
 - **Última atualização:** 2026-12-22 (Antigravity)
-- **Versão atual:** `v1.0.59` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
-- **Branch atual:** `chore/deps-update-20261222` (PR para `main`)
-- **Resumo do momento:** Consolidadas todas as atualizações compatíveis do Dependabot (`vite@8.4.5`, `@vitejs/plugin-react@6.3.1`, `motion@15.0.3`, `jsdom@31.3.0`, `lucide-react@1.94.0`, `eslint@10.17.0`, `@types/react@19.3.4`, `typescript-eslint@8.76.0` e GitHub Actions v5–v7), com migração de `manualChunks` em `vite.config.ts` para o formato função exigido pelo Vite 8/Rolldown.
-- **Próximo passo imediato:** Concluir a Fase 2 da Issue #1 (modularização incremental dos componentes React grandes: `CredentialsTable.tsx`, `TesterSetup.tsx`, `SettingsPage.tsx`).
+- **Versão atual:** `v1.0.60` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
+- **Branch atual:** `refactor/issue-1-modularize-components` (PR para `main`, fecha Issue `#1`)
+- **Resumo do momento:** Concluída a Fase 2 da Issue `#1` (`IMP-11`) com a extração modular de 5 subcomponentes coesos de `CredentialsTable.tsx`, `TesterSetup.tsx` e `SettingsPage.tsx`, após consolidação do Vite 8 e de todos os PRs do Dependabot.
+- **Próximo passo imediato:** Repositório 100% em dia no GitHub (`0` PRs abertos, `0` Issues abertas, `0` Dependabot Alerts, `0` vulnerabilidades).
 - **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`, `npm audit`) aprovados (40 suites / 354 testes, 0 vulnerabilidades).
 
 ---
 
 ## Histórico de Sessões
+
+### 2026-12-22 — Antigravity — Modularização de Componentes React (Issue #1 / IMP-11 — Fase 2)
+- **Objetivo:** Concluir a Fase 2 da Issue `#1` (`IMP-11`), extraindo modais e painéis coesos de `CredentialsTable.tsx`, `TesterSetup.tsx` e `SettingsPage.tsx` com zero regressões comportamentais.
+- **Versão:** Incrementada (`v1.0.59` → `v1.0.60` em `package.json` e `package-lock.json`; refletida automaticamente via `__APP_VERSION__`).
+- **Mudanças:**
+  - `CredentialsTable.tsx` (`3.119` → `2.748` linhas): extraídos `ApiResponseInspectorModal`, `ConfirmActionModal` e `CredentialDetailsModal` para `src/components/credentials/CredentialModals.tsx`.
+  - `TesterSetup.tsx` (`2.282` → `2.008` linhas): extraídos a Seção 4 (Coleta Automática via API Externa) para `src/components/tester/ExternalCollectorSection.tsx` e o Guia de Integrações Corporativas para `src/components/tester/IntegrationSecurityGuide.tsx`.
+  - `SettingsPage.tsx` (`1.749` → `1.592` linhas): extraídos o Bloco 1 (Domínios Corporativos Legítimos) para `src/components/settings/OrganizationDomainsSection.tsx` e o modal de confirmação de limpeza local para `src/components/settings/ClearStorageConfirmModal.tsx`.
+- **Arquivos modificados:**
+  - `src/components/credentials/CredentialModals.tsx` (criado)
+  - `src/components/tester/ExternalCollectorSection.tsx` (criado)
+  - `src/components/tester/IntegrationSecurityGuide.tsx` (criado)
+  - `src/components/settings/OrganizationDomainsSection.tsx` (criado)
+  - `src/components/settings/ClearStorageConfirmModal.tsx` (criado)
+  - `src/components/CredentialsTable.tsx`
+  - `src/components/TesterSetup.tsx`
+  - `src/components/SettingsPage.tsx`
+  - `package.json`
+  - `package-lock.json`
+  - `AI_LOG.md`
+- **Decisões / Segurança / Notas:** Extração estritamente estrutural preservando todos os atributos WAI-ARIA, fluxos de máscara/revelação de senha, modo estático (`VITE_STATIC_MODE=true`) e zero novos warnings de lint.
+- **Validação:** `npm run lint` (0 erros), `npm run typecheck` (OK), `npm test` (40 suites / 354 testes aprovados), `npm run build` (OK), `npm run build:static` (OK).
+- **Próximos passos:** Nenhuma pendência ativa no GitHub.
 
 ### 2026-12-22 — Antigravity — Consolidação de Dependências (Vite 8 + Dependabot) & GitHub Actions
 - **Objetivo:** Consolidar e validar os PRs abertos do Dependabot (`#12`, `#20`–`#30`, `#32`) em `main` sem conflitos de lockfile, resolvendo a incompatibilidade de `manualChunks` do Vite 8/Rolldown.
