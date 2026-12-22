@@ -1,16 +1,27 @@
 # AI_LOG.md — Registro de Handoff (AI Studio ↔ Antigravity)
 
 ## Estado Atual
-- **Última atualização:** 2026-12-15 (AI Studio)
+- **Última atualização:** 2026-12-22 (Antigravity)
 - **Versão atual:** `v1.0.59` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
-- **Branch atual:** `main`
-- **Resumo do momento:** Evoluído o mecanismo **"2. Reset Forçado e Invalidação de Contas Comprometidas"** para suportar **sistemas web com base própria (sem SSO/AD)** através de **Perfis por Domínio (`domainProfiles`)** com roteamento automático pelo domínio da URL da credencial, suporte completo a métodos HTTP `GET`/`POST`/`PUT`/`PATCH`, presets prontos (**API Administrativa REST**, **Fluxo "Esqueci Minha Senha"**, **SCIM 2.0**, **Webhook / n8n / SOAR / ITSM**), interpolação segura de URL/body com proteção contra alteração de origem/path traversal, teste de conectividade individual por perfil e simulador local de roteamento na UI (temas Light e Dark). Totalmente retrocompatível com AD/LDAP/IAM padrão e sem impacto no Modo Navegador Local (`VITE_STATIC_MODE=true`).
+- **Branch atual:** `security/cve-20261222` (PR para `main`)
+- **Resumo do momento:** Remediado o alerta moderado `CVE-2026-137201` (`GHSA-rfgr-cjwv-66j6`) em `semver` (`6.3.1` → `6.3.2`) via `npm audit fix` em `package-lock.json`, zerando todas as vulnerabilidades do repositório.
 - **Próximo passo imediato:** Avaliar evolução dos demais módulos de integração ou inclusão opcional de fluxo assistido/manual (status intermediário "Reset Solicitado") caso o usuário deseje rastrear sistemas sem API/automação; e, no médio prazo, migração opcional de `data/sieve_db.json` para SQLite se a base ultrapassar ~250k credenciais.
-- **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`) aprovados (40 suites / 354 testes).
+- **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`, `npm audit`) aprovados (40 suites / 354 testes, 0 vulnerabilidades).
 
 ---
 
 ## Histórico de Sessões
+
+### 2026-12-22 — Antigravity — Remediação de CVE em `semver` (`CVE-2026-137201`)
+- **Objetivo:** Eliminar o alerta moderado `CVE-2026-137201` (`GHSA-rfgr-cjwv-66j6`, ReDoS em range parsing) em `semver@6.3.1` no `package-lock.json`.
+- **Versão:** Sem alteração (`v1.0.59` — atualização exclusivamente em `package-lock.json`).
+- **Mudanças:** Executado `npm audit fix`, atualizando `semver` (`6.3.1` → `6.3.2`) em `package-lock.json`.
+- **Arquivos modificados:**
+  - `package-lock.json`
+  - `AI_LOG.md`
+- **Decisões / Segurança / Notas:** Atualização `patch` em dependência transitiva sem alteração em código de aplicação, autenticação, criptografia ou modo estático.
+- **Validação:** `npm run lint` (0 erros), `npm run typecheck` (OK), `npm test` (40 suites / 354 testes aprovados), `npm run build` (OK), `npm run build:static` (OK) e `npm audit` (0 vulnerabilidades).
+- **Próximos passos:** Nenhuma pendência de segurança ativa.
 
 ### 2026-12-15 — AI Studio — Perfis de Reset por Domínio para Sistemas Web (Sem SSO/AD) + HTTP POST/PUT/PATCH
 - **Objetivo:** Permitir que operadores resetem credenciais vazadas de sistemas web com base própria (sem SSO com AD/LDAP) diretamente pelo mecanismo de Reset Forçado da Seção 2, mantendo o projeto 100% open-source, self-hosted e compatível com o Modo Navegador Local.
