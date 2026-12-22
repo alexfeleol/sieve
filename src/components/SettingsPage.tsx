@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  Shield, Globe, Trash2, Plus, Info, AlertCircle, CheckCircle2, 
+  Shield, Trash2, Info, AlertCircle, CheckCircle2, 
   Bell, Send, Loader2, Activity, Database, Download, Upload, FileJson,
   Lock, Unlock, Eye, EyeOff, Sun, Moon, Palette, Sliders
 } from 'lucide-react';
@@ -17,6 +17,8 @@ import {
 import { isStaticMode } from '../lib/runtimeMode';
 import { INITIAL_CSV_HEADER_MAPPING } from '../lib/defaults';
 import { Modal } from './Modal';
+import { OrganizationDomainsSection } from './settings/OrganizationDomainsSection';
+import { ClearStorageConfirmModal } from './settings/ClearStorageConfirmModal';
 
 interface SettingsPageProps {
   domains: string[];
@@ -705,130 +707,16 @@ export default function SettingsPage({
         </p>
       </div>
 
-      {/* BLOCK 1: ORGANIZATION DOMAINS */}
-      <section className="space-y-4">
-        <div>
-          <h3 className="text-sm font-bold font-mono uppercase text-zinc-300 flex items-center gap-2 tracking-wider">
-            <Globe className="w-4 h-4 text-cyan-400" />
-            1. Domínios Corporativos Legítimos
-          </h3>
-          <div className="h-[1px] bg-zinc-800/60 mt-1.5 w-full"></div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Domains List Panel (Left - col-span-2) */}
-          <div className="bg-[#0E0E11] border border-zinc-800/80 rounded-xl p-6 lg:col-span-2">
-            <h4 className="text-xs font-sans font-bold text-white mb-2">
-              Domínios Cadastrados ({domains.length})
-            </h4>
-            <p className="text-[11px] text-zinc-400 mb-6 font-sans">
-              Estas chaves controlam as marcações dinâmicas das credenciais vazadas e alertam em caso de violação de subdomínios corporativos legítimos da organização.
-            </p>
-
-            {domains.length === 0 ? (
-              <div className="border border-dashed border-zinc-800 rounded-xl py-12 flex flex-col items-center justify-center text-center">
-                <Globe className="w-8 h-8 text-zinc-700 mb-2 animate-pulse" />
-                <div className="text-xs font-mono text-zinc-500 uppercase tracking-wider font-bold">Nenhum Domínio Configurado</div>
-                <p className="text-[11px] text-zinc-600 max-w-sm mt-1">
-                  Todas as credenciais serão tratadas temporariamente sem detecção automática de ativos corporativos internos.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {domains.map((domain, idx) => (
-                  <div 
-                    key={idx}
-                    className="bg-[#0A0A0B] border border-zinc-800/70 hover:border-zinc-800 rounded-lg p-3.5 flex items-center justify-between transition group"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-7 h-7 rounded bg-cyan-950/20 border border-cyan-800/60 flex items-center justify-center text-cyan-400 text-xs shrink-0 font-bold">
-                        {idx + 1}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-mono font-bold text-zinc-200 truncate" title={domain}>
-                          {domain}
-                        </div>
-                        <div className="text-[9px] text-zinc-600 font-mono uppercase tracking-wider">
-                          Domínio Ativo
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => handleDeleteDomain(domain)}
-                      disabled={loading}
-                      aria-label={`Remover domínio ${domain}`}
-                      className="text-zinc-600 hover:text-red-400 p-1.5 rounded hover:bg-[#141418]/60 transition cursor-pointer disabled:opacity-40"
-                      title={`Remover domínio "${domain}"`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Domain Form Panel (Right - col-span-1) */}
-          <div className="bg-[#0E0E11] border border-zinc-800/80 rounded-xl p-6 lg:col-span-1 flex flex-col justify-between">
-            <div>
-              <h4 className="text-xs font-sans font-bold text-white mb-2 flex items-center gap-2">
-                Novo Domínio Legítimo
-              </h4>
-              <p className="text-[11px] text-zinc-400 mb-4 leading-normal">
-                Insira o domínio raiz da organização. E-mails e conexões vinculados a este domínio serão automaticamente rastreados e catalogados no Dashboard.
-              </p>
-
-              <form onSubmit={handleAddDomain} className="space-y-4">
-                <div>
-                  <label className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider block font-bold mb-1.5">
-                    Endereço de Domínio
-                  </label>
-                  <input
-                    type="text"
-                    value={newDomain}
-                    onChange={(e) => setNewDomain(e.target.value)}
-                    placeholder="ex: acme.corp ou suaempresa.com.br"
-                    disabled={loading}
-                    aria-label="Endereço de novo domínio corporativo legítimo"
-                    className="w-full bg-[#0A0A0B] border border-zinc-800 rounded px-3.5 py-2 text-xs text-zinc-200 placeholder-zinc-700 focus:outline-none focus:border-cyan-500 font-mono"
-                  />
-                </div>
-
-                {error && (
-                  <div className="bg-red-950/20 border border-red-900/40 p-3 rounded-lg flex items-start gap-2 text-[11.5px] text-red-400 animate-fadeIn">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{error}</span>
-                  </div>
-                )}
-
-                {success && (
-                  <div className="bg-emerald-950/20 border border-emerald-900/40 p-3 rounded-lg flex items-start gap-2 text-[11.5px] text-emerald-400 animate-fadeIn">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{success}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full bg-cyan-950/20 hover:bg-cyan-900/30 border border-cyan-800/60 hover:border-cyan-500 text-cyan-400 py-2.5 rounded-lg text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40"
-                >
-                  <Plus className="w-4 h-4" />
-                  Cadastrar Domínio
-                </button>
-              </form>
-            </div>
-
-            <div className="bg-[#141418] border border-zinc-800 p-4 rounded-lg text-[10.5px] text-zinc-500 font-mono mt-6 flex gap-2">
-              <Info className="w-4 h-4 text-cyan-500 shrink-0 mt-0.5" />
-              <p className="leading-snug">
-                Cadastre os domínios corporativos oficiais da sua organização (ex: <code className="text-cyan-400">suaempresa.com.br</code>) para correlacionar vazamentos e contas corporativas internas expostas.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      <OrganizationDomainsSection
+        domains={domains}
+        newDomain={newDomain}
+        setNewDomain={setNewDomain}
+        loading={loading}
+        error={error}
+        success={success}
+        onAddDomain={handleAddDomain}
+        onDeleteDomain={handleDeleteDomain}
+      />
 
       {/* BLOCK 2: WEBHOOK CONFIGURATION */}
       <section className="space-y-4">
@@ -1695,54 +1583,11 @@ export default function SettingsPage({
         </div>
       </Modal>
 
-      {/* Confirmation Modal for Clearing Local Storage */}
-      <Modal
+      <ClearStorageConfirmModal
         open={showClearStorageModal}
         onClose={() => setShowClearStorageModal(false)}
-        titleId="modal-clear-storage-title"
-        maxWidthClassName="max-w-md"
-        containerClassName="bg-[#0E0E11] border border-rose-900/60 rounded-xl w-full shadow-2xl overflow-hidden"
-        title={
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-rose-950/40 border border-rose-900/50 rounded-lg text-rose-400">
-              <Trash2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white font-sans">Limpar Armazenamento Local</h3>
-              <p className="text-[11px] text-zinc-400 font-sans">Esta ação remove dados em cache no navegador desta máquina</p>
-            </div>
-          </div>
-        }
-      >
-        <div className="p-6 space-y-5">
-          <div className="bg-rose-950/20 border border-rose-900/30 p-3.5 rounded-lg text-xs font-mono text-rose-300/90 leading-relaxed space-y-1.5">
-            <p>
-              Atenção: Todas as credenciais em cache (localStorage e IndexedDB), regras, métricas e sua sessão ativa serão removidas deste navegador.
-            </p>
-            <p className="text-[10.5px] text-zinc-400 font-sans">
-              Recomendado ao encerrar o uso em computadores compartilhados. Seus dados no servidor Sieve não serão afetados se houver sincronização ativa.
-            </p>
-          </div>
-
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowClearStorageModal(false)}
-              className="flex-1 bg-transparent hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white font-bold py-2.5 rounded-lg text-[10px] font-mono tracking-wider transition uppercase cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={() => void executeClearLocalStorage()}
-              className="flex-1 bg-rose-600 hover:bg-rose-500 border border-rose-500 text-white font-bold py-2.5 rounded-lg text-[10px] font-mono tracking-wider transition uppercase flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Confirmar Limpeza</span>
-            </button>
-          </div>
-        </div>
-      </Modal>
+        onConfirm={() => void executeClearLocalStorage()}
+      />
     </motion.div>
   );
 }
