@@ -28,10 +28,11 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            recharts: ['recharts'],
-            motion: ['motion'],
-            icons: ['lucide-react'],
+          manualChunks(id) {
+            if (id.includes('node_modules/recharts/')) return 'recharts';
+            if (id.includes('node_modules/motion/') || id.includes('node_modules/framer-motion/')) return 'motion';
+            if (id.includes('node_modules/lucide-react/')) return 'icons';
+            return undefined;
           },
         },
       },

@@ -3,14 +3,31 @@
 ## Estado Atual
 - **Última atualização:** 2026-12-22 (Antigravity)
 - **Versão atual:** `v1.0.59` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
-- **Branch atual:** `security/cve-20261222` (PR para `main`)
-- **Resumo do momento:** Remediado o alerta moderado `CVE-2026-137201` (`GHSA-rfgr-cjwv-66j6`) em `semver` (`6.3.1` → `6.3.2`) via `npm audit fix` em `package-lock.json`, zerando todas as vulnerabilidades do repositório.
-- **Próximo passo imediato:** Avaliar evolução dos demais módulos de integração ou inclusão opcional de fluxo assistido/manual (status intermediário "Reset Solicitado") caso o usuário deseje rastrear sistemas sem API/automação; e, no médio prazo, migração opcional de `data/sieve_db.json` para SQLite se a base ultrapassar ~250k credenciais.
+- **Branch atual:** `chore/deps-update-20261222` (PR para `main`)
+- **Resumo do momento:** Consolidadas todas as atualizações compatíveis do Dependabot (`vite@8.4.5`, `@vitejs/plugin-react@6.3.1`, `motion@15.0.3`, `jsdom@31.3.0`, `lucide-react@1.94.0`, `eslint@10.17.0`, `@types/react@19.3.4`, `typescript-eslint@8.76.0` e GitHub Actions v5–v7), com migração de `manualChunks` em `vite.config.ts` para o formato função exigido pelo Vite 8/Rolldown.
+- **Próximo passo imediato:** Concluir a Fase 2 da Issue #1 (modularização incremental dos componentes React grandes: `CredentialsTable.tsx`, `TesterSetup.tsx`, `SettingsPage.tsx`).
 - **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`, `npm audit`) aprovados (40 suites / 354 testes, 0 vulnerabilidades).
 
 ---
 
 ## Histórico de Sessões
+
+### 2026-12-22 — Antigravity — Consolidação de Dependências (Vite 8 + Dependabot) & GitHub Actions
+- **Objetivo:** Consolidar e validar os PRs abertos do Dependabot (`#12`, `#20`–`#30`, `#32`) em `main` sem conflitos de lockfile, resolvendo a incompatibilidade de `manualChunks` do Vite 8/Rolldown.
+- **Versão:** Sem alteração (`v1.0.59` — atualização de dependências e configuração de build).
+- **Mudanças:**
+  - Mergeados PRs `#20`–`#24` (GitHub Actions: `checkout@v7`, `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`).
+  - Atualizados `vite` (`^6.4.6` → `^8.4.4`, resolvendo `8.4.5`), `@vitejs/plugin-react` (`^5.2.0` → `^6.3.1`), `motion` (`^12.43.0` → `^15.0.3`), `jsdom` (`^29.1.1` → `^31.3.0`), `lucide-react` (`^1.91.0` → `^1.94.0`), `eslint` (`^10.16.0` → `^10.17.0`), `@types/react` (`^19.3.3` → `^19.3.4`) e `typescript-eslint` (`^8.74.0` → `^8.76.0`).
+  - `vite.config.ts`: convertido `build.rollupOptions.output.manualChunks` de objeto para função `(id) => ...` para compatibilidade com Vite 8 / Rolldown.
+  - Mantidos `express@4` (PR `#13` fechado — breaking changes do Express 5) e `typescript@5.8` (PR `#31` fechado — breaking changes do TypeScript 7 com ecossistema ESLint).
+- **Arquivos modificados:**
+  - `package.json`
+  - `package-lock.json`
+  - `vite.config.ts`
+  - `AI_LOG.md`
+- **Decisões / Segurança / Notas:** `npm audit` com 0 vulnerabilidades; build de produção ~11x mais rápido com Vite 8/Rolldown (`1.63s` e `989ms` no modo estático); zero regressões de segurança ou modo estático.
+- **Validação:** `npm run lint` (0 erros), `npm run typecheck` (OK), `npm test` (40 suites / 354 testes aprovados), `npm run build` (OK), `npm run build:static` (OK) e `npm audit` (0 vulnerabilidades).
+- **Próximos passos:** Executar a Fase 2 da Issue #1 (extração modular de componentes React grandes).
 
 ### 2026-12-22 — Antigravity — Remediação de CVE em `semver` (`CVE-2026-137201`)
 - **Objetivo:** Eliminar o alerta moderado `CVE-2026-137201` (`GHSA-rfgr-cjwv-66j6`, ReDoS em range parsing) em `semver@6.3.1` no `package-lock.json`.
