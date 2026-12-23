@@ -1,16 +1,27 @@
 # AI_LOG.md — Registro de Handoff (AI Studio ↔ Antigravity)
 
 ## Estado Atual
-- **Última atualização:** 2026-12-22 (Antigravity)
+- **Última atualização:** 2026-12-23 (Antigravity)
 - **Versão atual:** `v1.0.60` (`package.json`, `package-lock.json` e `__APP_VERSION__` via `vite.config.ts` em `src/App.tsx`)
-- **Branch atual:** `refactor/issue-1-modularize-components` (PR para `main`, fecha Issue `#1`)
-- **Resumo do momento:** Concluída a Fase 2 da Issue `#1` (`IMP-11`) com a extração modular de 5 subcomponentes coesos de `CredentialsTable.tsx`, `TesterSetup.tsx` e `SettingsPage.tsx`, após consolidação do Vite 8 e de todos os PRs do Dependabot.
-- **Próximo passo imediato:** Repositório 100% em dia no GitHub (`0` PRs abertos, `0` Issues abertas, `0` Dependabot Alerts, `0` vulnerabilidades).
+- **Branch atual:** `main`
+- **Resumo do momento:** Remediado o alerta High do Dependabot `#2` (`CVE-2026-144776` em `es-toolkit`, atualizado `1.47.1` → `1.54.0` em `package-lock.json`) e sincronizado `Estado Atual` para a branch `main`.
+- **Próximo passo imediato:** Repositório 100% em dia no GitHub (`0` PRs abertos, `0` Issues abertas, `0` vulnerabilidades).
 - **Alertas / Bloqueios:** Nenhum bloqueio ativo. Todos os checks (`lint`, `typecheck`, `test`, `build`, `build:static`, `npm audit`) aprovados (40 suites / 354 testes, 0 vulnerabilidades).
 
 ---
 
 ## Histórico de Sessões
+
+### 2026-12-23 — Antigravity — Remediação de CVE High em `es-toolkit` (`CVE-2026-144776`, Dependabot #2)
+- **Objetivo:** Eliminar o alerta High do Dependabot `#2` (`CVE-2026-144776`, code injection em `es-toolkit` `compat` `template` `< 1.53.1`) em `package-lock.json` e corrigir `Branch atual` em `AI_LOG.md`.
+- **Versão:** Sem alteração (`v1.0.60` — atualização exclusivamente em `package-lock.json`).
+- **Mudanças:** Executado `npm audit fix`, atualizando `es-toolkit` (`1.47.1` → `1.54.0`) em `package-lock.json`; atualizado `Estado Atual` em `AI_LOG.md` para refletir `main`.
+- **Arquivos modificados:**
+  - `package-lock.json`
+  - `AI_LOG.md`
+- **Decisões / Segurança / Notas:** Atualização `minor` estritamente em lockfile de dependência transitiva, sem alteração em código de aplicação, autenticação, criptografia, proteção SSRF/XSS ou modo estático (`VITE_STATIC_MODE=true`).
+- **Validação:** `npm run lint` (0 erros), `npm run typecheck` (OK), `npm test` (40 suites / 354 testes aprovados), `npm run build` (OK), `npm run build:static` (OK) e `npm audit` (0 vulnerabilidades).
+- **Próximos passos:** Nenhuma pendência ativa.
 
 ### 2026-12-22 — Antigravity — Modularização de Componentes React (Issue #1 / IMP-11 — Fase 2)
 - **Objetivo:** Concluir a Fase 2 da Issue `#1` (`IMP-11`), extraindo modais e painéis coesos de `CredentialsTable.tsx`, `TesterSetup.tsx` e `SettingsPage.tsx` com zero regressões comportamentais.
