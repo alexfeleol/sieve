@@ -63,7 +63,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
